@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1a140d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Banners">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<title>Banners of the Realm</title>
+</head>
+<body>
+<div id="game">
+  <canvas id="cv"></canvas>
+
+  <div id="top">
+    <div class="res"><span>🍖</span><b id="r-food">0</b></div>
+    <div class="res"><span>🪵</span><b id="r-wood">0</b></div>
+    <div class="res"><span>🪙</span><b id="r-gold">0</b></div>
+    <div class="res"><span>🪨</span><b id="r-stone">0</b></div>
+    <div class="res"><span>👥</span><b id="r-pop">0/0</b></div>
+    <div class="era" id="r-era"></div>
+    <div class="clock" id="clock">0:00</div>
+    <div class="spacer"></div>
+    <button id="b-idle" class="tb" title="Next idle villager (.)">💤<sup id="idleN"></sup></button>
+    <button id="b-army" class="tb" title="Select all military">⚔️</button>
+    <button id="b-box" class="tb" title="Box-select mode">⬚</button>
+    <button id="b-home" class="tb" title="Go to Town Hall (H)">🏛️</button>
+    <button id="b-menu" class="tb" title="Menu (Esc)">☰</button>
+  </div>
+
+  <div id="toasts"></div>
+  <div id="tip" hidden></div>
+
+  <div id="placebar" hidden>
+    <span id="placehint"></span>
+    <button id="pl-no" class="pill">✖ Cancel</button>
+    <button id="pl-ok" class="pill go">✔ Build</button>
+  </div>
+
+  <div id="bottom">
+    <canvas id="mini" width="144" height="144"></canvas>
+    <div id="info"></div>
+    <div id="cmds"></div>
+  </div>
+
+  <!-- ===== Menus ===== -->
+  <div class="overlay" id="main" hidden>
+    <div class="card">
+      <h1 id="title">Banners of the Realm</h1>
+      <p class="tag">A medieval real-time strategy game</p>
+      <h3>Choose your civilization</h3>
+      <div id="civs"></div>
+      <h3>Enemy difficulty</h3>
+      <div id="diffs"></div>
+      <div class="row">
+        <button id="b-continue" class="big alt" hidden>▶ Continue</button>
+        <button id="b-start" class="big">⚔ New Game</button>
+      </div>
+      <button class="link" data-help="main">How to play</button>
+      <p class="portrait-hint">↻ Rotate your phone to landscape for the best experience</p>
+    </div>
+  </div>
+
+  <div class="overlay" id="pause" hidden>
+    <div class="card small">
+      <h2>Paused</h2>
+      <button id="b-resume" class="big">▶ Resume</button>
+      <button id="speed" class="big alt">Speed: 1x</button>
+      <button class="big alt" data-help="pause">How to play</button>
+      <button id="b-restart" class="big alt">↺ Restart</button>
+      <button id="b-quit" class="big alt">💾 Save &amp; Quit</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="end" hidden>
+    <div class="card small">
+      <h2 id="endTitle"></h2>
+      <div id="endStats"></div>
+      <button id="b-endmenu" class="big">Main Menu</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="help" hidden>
+    <div class="card help">
+      <h2>How to play</h2>
+      <h4>Goal</h4>
+      <p>Destroy the enemy's <b>Town Hall</b> (and Keep) and their villagers. Lose yours and it's over.</p>
+      <h4>Touch controls</h4>
+      <ul>
+        <li><b>Tap</b> a unit or building to select it. <b>Double-tap</b> a unit to select all of that type on screen.</li>
+        <li><b>Drag</b> to scroll, <b>pinch</b> to zoom. <b>Press, hold, then drag</b> to box-select (or tap ⬚ first).</li>
+        <li>With units selected, <b>tap</b> the ground to move, an enemy to attack, a resource to gather, or a building site to help build.</li>
+        <li>With a building selected, tap the map to set its <b>rally point</b>. Tap a resource to send new villagers straight to work.</li>
+        <li>💤 jumps to idle villagers · ⚔️ selects your army · 🏛️ returns home · Tap the minimap to jump.</li>
+      </ul>
+      <h4>Economy</h4>
+      <ul>
+        <li>Villagers gather <b>🍖 food</b> (berries, farms), <b>🪵 wood</b>, <b>🪙 gold</b>, <b>🪨 stone</b> and carry it to a drop-off: Town Hall, Mill (food) or Storehouse (wood/gold/stone).</li>
+        <li>Build <b>Houses</b> for population. Build a <b>Mill</b> before farms. Farms auto re-seed for 60 wood.</li>
+        <li>Advance ages at the Town Hall: Hamlet → Township → Stronghold → Empire.</li>
+      </ul>
+      <h4>Army counters</h4>
+      <ul>
+        <li>🔱 Spearmen beat cavalry · 🏹 Archers beat infantry · 🐎 Cavalry beats archers · 🎯 Skirmishers beat archers · 🐏 Rams smash buildings.</li>
+        <li>Each civ has a unique unit at the <b>Keep</b>.</li>
+      </ul>
+      <h4>Desktop</h4>
+      <p>Left-click select / drag box · Right-click command · Wheel zoom · WASD/arrows scroll · Esc menu · <b>.</b> idle villager · H home.</p>
+      <button id="b-helpback" class="big">Back</button>
+    </div>
+  </div>
+</div>
+<script src="js/data.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
