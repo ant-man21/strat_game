@@ -20,32 +20,8 @@ function pruneSel() {
 const myUnits = () => UI.sel.filter(e => e.k === 'u' && e.owner === 0);
 const myBuilding = () => (UI.sel.length === 1 && UI.sel[0].k === 'b' && UI.sel[0].owner === 0) ? UI.sel[0] : null;
 
-function pick(wx, wy, tolPx = 16) {
-  const tol = tolPx / R.cam.z;
-  let best = null, bd = 1e9;
-  for (const u of G.units) {
-    if (u.owner !== 0 && !vis[idx(Math.floor(u.x / TILE), Math.floor(u.y / TILE))]) continue;
-    const r = UT[u.type].r;
-    const d = Math.hypot(u.x - wx, (u.y - 8) - wy) - r;
-    if (d < tol && d < bd) { bd = d; best = u; }
-  }
-  if (best) return best;
-  for (const b of G.buildings) {
-    if (b.owner !== 0 && !G.explored[idx(b.tx, b.ty)]) continue;
-    const x0 = b.tx * TILE, y0 = b.ty * TILE - (b.type === 'tower' ? TILE : 0), s = b.size * TILE;
-    if (wx >= x0 - 2 && wx <= x0 + s + 2 && wy >= y0 - 4 && wy <= b.ty * TILE + s + 2) return b;
-  }
-  const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE);
-  let rb = null; bd = 1e9;
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    if (!inMap(tx + dx, ty + dy)) continue;
-    const e = ent(tileEnt[idx(tx + dx, ty + dy)]);
-    if (!e || e.k !== 'r' || !G.explored[idx(e.tx, e.ty)]) continue;
-    const d = Math.hypot(tcx(e.tx) - wx, tcx(e.ty) - wy);
-    if (d < TILE * 0.5 + tol && d < bd) { bd = d; rb = e; }
-  }
-  return rb;
-}
+// picking happens in screen space so it matches what you see (see pickScreen in render.js)
+function pick(sx, sy, tolPx = 12) { return pickScreen(sx, sy, tolPx); }
 
 // ---------------------------------------------------------------- commands
 function marker(x, y, c) { R.markers.push({ x, y, c, t: performance.now() + 600 }); }
@@ -97,38 +73,41 @@ function formationMove(us, wx, wy, amove = false) {
 
 // ---------------------------------------------------------------- input
 const ptrs = new Map();
+function cpos(e) { const r = R.cv.getBoundingClientRect(); return [(e.clientX - r.left) * (R.w / (r.width || R.w)), (e.clientY - r.top) * (R.h / (r.height || R.h))]; }
 let gesture = null; // {type:'pan'|'pinch'|'box', ...}
 let longTimer = 0;
 function onDown(e) {
   if (UI.paused) return;
   R.cv.setPointerCapture(e.pointerId);
-  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), mouse: e.pointerType === 'mouse', btn: e.button });
+  const [px0, py0] = cpos(e);
+  ptrs.set(e.pointerId, { x: px0, y: py0, sx: px0, sy: py0, t: performance.now(), mouse: e.pointerType === 'mouse', btn: e.button });
   clearTimeout(longTimer);
   if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
-    gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), z: R.cam.z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: R.cam.z, X: cx / R.cam.z + R.cam.x, Y: cy / R.cam.z + R.cam.y };
     UI.box = null;
     for (const p of ptrs.values()) p.moved = true;
     return;
   }
   gesture = null;
   const p = ptrs.get(e.pointerId);
-  if (p.mouse && e.button === 2) { mouseCommand(e.clientX, e.clientY); p.moved = true; return; }
+  if (p.mouse && e.button === 2) { mouseCommand(px0, py0); p.moved = true; return; }
   if (p.mouse && e.button === 1) { gesture = { type: 'pan' }; p.moved = true; return; }
   if (!p.mouse && !UI.place) longTimer = setTimeout(() => { if (!p.moved && ptrs.size === 1) { p.moved = true; gesture = { type: 'box' }; UI.box = { x0: p.sx, y0: p.sy, x1: p.x, y1: p.y }; if (navigator.vibrate) navigator.vibrate(15); } }, 380);
 }
 function onMove(e) {
   const p = ptrs.get(e.pointerId);
-  if (!p) { if (e.pointerType === 'mouse') hoverPlace(e.clientX, e.clientY); return; }
-  const dx = e.clientX - p.x, dy = e.clientY - p.y;
-  p.x = e.clientX; p.y = e.clientY;
+  const [ex, ey] = cpos(e);
+  if (!p) { if (e.pointerType === 'mouse') hoverPlace(ex, ey); return; }
+  const dx = ex - p.x, dy = ey - p.y;
+  p.x = ex; p.y = ey;
   if (gesture && gesture.type === 'pinch') {
     if (ptrs.size < 2) return;
     const [a, b] = [...ptrs.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-    const [wx, wy] = s2w(gesture.cx, gesture.cy);
-    R.cam.z = Math.max(0.45, Math.min(2.6, gesture.z * d / gesture.d));
-    R.cam.x = wx - cx / R.cam.z; R.cam.y = wy - cy / R.cam.z;
+    R.cam.z = Math.max(0.4, Math.min(2.2, gesture.z * d / gesture.d));
+    R.cam.x = gesture.X - cx / R.cam.z; R.cam.y = gesture.Y - cy / R.cam.z;
     clampCam();
     return;
   }
@@ -153,8 +132,8 @@ function onUp(e) {
 }
 function finishBox() {
   const { x0, y0, x1, y1 } = UI.box; UI.box = null;
-  const [ax, ay] = s2w(Math.min(x0, x1), Math.min(y0, y1)), [bx, by] = s2w(Math.max(x0, x1), Math.max(y0, y1));
-  let list = G.units.filter(u => u.owner === 0 && u.x >= ax && u.x <= bx && u.y - 8 >= ay - 8 && u.y - 8 <= by + 8);
+  const ax = Math.min(x0, x1), bx = Math.max(x0, x1), ay = Math.min(y0, y1), by = Math.max(y0, y1), pad = 10 * R.cam.z;
+  let list = G.units.filter(u => { if (u.owner !== 0) return false; const [sx, sy] = w2s(u.x, u.y); return sx >= ax - pad && sx <= bx + pad && sy - 14 * R.cam.z >= ay - pad * 2 && sy - 14 * R.cam.z <= by + pad; });
   if (list.some(u => u.type !== 'worker') && list.some(u => u.type === 'worker') && list.filter(u => u.type !== 'worker').length >= list.length / 3) list = list.filter(u => u.type !== 'worker');
   if (list.length) setSel(list);
   if (UI.boxMode) { UI.boxMode = false; $('#b-box').classList.remove('on'); }
@@ -167,7 +146,7 @@ function hoverPlace(sx, sy) {
 function mouseCommand(sx, sy) {
   if (UI.place) { cancelPlace(); return; }
   const [wx, wy] = s2w(sx, sy);
-  issueCommand(wx, wy, pick(wx, wy, 6));
+  issueCommand(wx, wy, pick(sx, sy, 4));
 }
 function tap(sx, sy, mouse) {
   const [wx, wy] = s2w(sx, sy);
@@ -177,7 +156,7 @@ function tap(sx, sy, mouse) {
     else { UI.place.tx = tx; UI.place.ty = ty; }
     return;
   }
-  const hit = pick(wx, wy, mouse ? 6 : 16);
+  const hit = pick(sx, sy, mouse ? 4 : 14);
   if (UI.amove) { issueCommand(wx, wy, hit); UI.amove = false; updatePanel(true); return; }
   if (mouse) { // desktop: left click = select
     if (hit) selectHit(hit); else setSel([]);
@@ -197,8 +176,7 @@ function selectHit(hit) {
   const now = performance.now();
   if (hit.k === 'u' && hit.owner === 0 && UI.lastTap.id === hit.id && now - UI.lastTap.t < 350) {
     // double-tap: all of type on screen
-    const [ax, ay] = s2w(0, 0), [bx, by] = s2w(R.w, R.h);
-    setSel(G.units.filter(u => u.owner === 0 && u.type === hit.type && u.x > ax && u.x < bx && u.y > ay && u.y < by));
+    setSel(G.units.filter(u => { if (u.owner !== 0 || u.type !== hit.type) return false; const [sx, sy] = w2s(u.x, u.y); return sx > 0 && sx < R.w && sy > 0 && sy < R.h; }));
   } else setSel([hit]);
   UI.lastTap = { t: now, id: hit.id };
 }
@@ -377,7 +355,7 @@ function startGame(load) {
   else newGame({ civ: setup.civ, diff: setup.diff });
   R.terrain = null; buildTerrain();
   UI.sel = []; UI.selSet = new Set(); UI.place = null; $('#placebar').hidden = true;
-  R.cam.z = Math.min(1.3, Math.max(0.8, R.h / 420));
+  R.cam.z = Math.min(1.1, Math.max(0.7, R.h / 480));
   if (!load) goHome(); else if (G.cam) { R.cam.x = G.cam[0]; R.cam.y = G.cam[1]; R.cam.z = G.cam[2]; clampCam(); } else goHome();
   hideMenus(); UI.paused = false;
   document.body.classList.add('ingame');
@@ -441,17 +419,20 @@ function boot() {
   document.title = GAME_TITLE;
   $('#title').textContent = GAME_TITLE;
   const cv = $('#cv'); initRender(cv); mini = $('#mini');
-  window.addEventListener('resize', () => { resize(); });
+  const onResize = () => { resize(); setTimeout(resize, 250); };
+  window.addEventListener('resize', onResize); window.addEventListener('orientationchange', onResize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
   cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
   cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
   cv.addEventListener('contextmenu', e => e.preventDefault());
-  cv.addEventListener('wheel', e => { e.preventDefault(); const [wx, wy] = s2w(e.clientX, e.clientY); R.cam.z = Math.max(0.45, Math.min(2.6, R.cam.z * (e.deltaY < 0 ? 1.12 : 0.89))); R.cam.x = wx - e.clientX / R.cam.z; R.cam.y = wy - e.clientY / R.cam.z; clampCam(); }, { passive: false });
+  cv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = cpos(e); zoomAt(x, y, R.cam.z * (e.deltaY < 0 ? 1.12 : 0.89)); }, { passive: false });
   // minimap tap/drag
-  const miniJump = e => { const r = mini.getBoundingClientRect(); centerOn((e.clientX - r.left) / r.width * MAP_W * TILE, (e.clientY - r.top) / r.height * MAP_H * TILE); };
+  const miniW = e => { const r = mini.getBoundingClientRect(); return miniToWorld((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+  const miniJump = e => { const [x, y] = miniW(e); centerOn(x, y); };
   mini.addEventListener('pointerdown', e => { e.preventDefault(); mini.setPointerCapture(e.pointerId); mini._down = true; if (myUnits().length && e.button === 2) return; miniJump(e); });
   mini.addEventListener('pointermove', e => { if (mini._down) miniJump(e); });
   mini.addEventListener('pointerup', () => { mini._down = false; });
-  mini.addEventListener('contextmenu', e => { e.preventDefault(); const r = mini.getBoundingClientRect(); issueCommand((e.clientX - r.left) / r.width * MAP_W * TILE, (e.clientY - r.top) / r.height * MAP_H * TILE, null); });
+  mini.addEventListener('contextmenu', e => { e.preventDefault(); const r = mini.getBoundingClientRect(); void r; const [x, y] = miniW(e); issueCommand(x, y, null); });
   $('#cmds').addEventListener('pointerdown', onCmd); $('#info').addEventListener('pointerdown', onCmd);
   $('#cmds').addEventListener('pointerover', e => { const el = e.target.closest('[data-tip]'); if (el && e.pointerType === 'mouse') showTip(el); });
   $('#b-idle').onclick = idleWorker; $('#b-army').onclick = selectArmy; $('#b-home').onclick = goHome;

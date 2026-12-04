@@ -405,7 +405,7 @@ function stepPath(u, dt) {
     u.x = tx; u.y = ty;
     if (u.path && u.pi < u.path.length) u.pi++;
     if (!u.path || u.pi >= u.path.length) { u.final = null; return true; }
-  } else { u.x += dx / d * sp; u.y += dy / d * sp; if (Math.abs(dx) > 1) u.face = dx > 0 ? 1 : -1; }
+  } else { u.x += dx / d * sp; u.y += dy / d * sp; if (Math.abs(dx - dy) > 1) u.face = dx - dy > 0 ? 1 : -1; }
   u.walk += dt;
   return false;
 }
@@ -415,7 +415,7 @@ function moveDirect(u, x, y, dt) {
   const k = Math.min(1, sp / d);
   const nx = u.x + dx * k, ny = u.y + dy * k;
   if (!blocked[idx(Math.floor(nx / TILE), Math.floor(ny / TILE))]) { u.x = nx; u.y = ny; }
-  if (Math.abs(dx) > 1) u.face = dx > 0 ? 1 : -1;
+  if (Math.abs(dx - dy) > 1) u.face = dx - dy > 0 ? 1 : -1;
   u.walk += dt;
 }
 
@@ -537,7 +537,7 @@ function fire(att, t, fromX, fromY) {
 function doAttack(u, t) {
   const T = UT[u.type];
   u.cd = T.cd; u.atkAnim = 0.3;
-  const [cx] = entCenter(t); u.face = cx > u.x ? 1 : -1;
+  { const [cx, cy] = entCenter(t); u.face = (cx - u.x) - (cy - u.y) > 0 ? 1 : -1; }
   if (T.proj) fire(u, t, u.x, u.y - 8);
   else hurt(t, calcDamage(attackStats(u), t), u);
 }
@@ -684,7 +684,7 @@ function updGather(u, dt) {
     const rate = GATHER_RATE[u.resKind] * p.up.gather[u.resKind] * p.up.gatherAll;
     const amt = Math.min(rate * dt, r.amt);
     r.amt -= amt; u.carry += amt; u.working = 0.2;
-    const [cx] = entCenter(r); u.face = cx > u.x ? 1 : -1;
+    { const [cx, cy] = entCenter(r); u.face = (cx - u.x) - (cy - u.y) > 0 ? 1 : -1; }
     if (r.amt <= 0) {
       if (isFarm) {
         if (p.res.wood >= 60) { p.res.wood -= 60; r.amt = FARM_FOOD; }
