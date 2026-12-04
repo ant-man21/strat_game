@@ -29,7 +29,17 @@ The game auto-saves when you leave the app. Tap **Continue** on the main menu to
 | Villager → 🍖🪵🪙🪨 | Gather at the nearest source (⛏️ = back to last job) |
 | Town Hall/Mill/Storehouse → resource | Send the nearest idle villager to work there |
 
-On desktop: left-click selects, right-click commands, the mouse wheel zooms, WASD scrolls.
+On desktop (PC or Mac):
+
+| Input | Action |
+|---|---|
+| Left-click / drag | Select / box-select (Shift adds, Ctrl-click = all of that type on screen) |
+| Right-click | Move / attack / gather / build |
+| Mouse wheel, trackpad pinch, `+`/`−` | Zoom |
+| Two-finger trackpad scroll, WASD/arrows, middle-drag | Pan |
+| `Ctrl+1–9` / `Shift+1–9` / `1–9` | Save / add to / select a control group (press twice to jump to it) |
+| `Space` · `.` · `H` · `B` · `Esc` | Centre on selection · idle villager · home · town bell · menu |
+| Hover | Name, owner, HP or resources left |
 
 ## Run locally
 

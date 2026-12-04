@@ -181,7 +181,7 @@ function removeEnt(e) {
   } else if (e.k === 'b') {
     if (GARRISON[e.type]) ungarrison(e, false);
     freeTiles(e); G.buildings.splice(G.buildings.indexOf(e), 1);
-    if (G.ready) G.fx.push({ t: 'rubble', x: (e.tx + e.size / 2) * TILE, y: (e.ty + e.size / 2) * TILE, s: e.size, life: 8, burst: 1 });
+    if (G.ready) G.fx.push({ t: 'rubble', x: (e.tx + e.size / 2) * TILE, y: (e.ty + e.size / 2) * TILE, s: e.size, life: 8, burst: 1, bt: e.type, owner: e.owner, tx: e.tx, ty: e.ty });
     for (let i = 0; i < (e.relics || 0); i++) dropResource('relic', (e.tx + e.size / 2) * TILE, (e.ty + e.size + 0.5) * TILE);
   } else if (e.k === 'r') {
     freeTiles(e); G.resources.splice(G.resources.indexOf(e), 1);
@@ -1020,6 +1020,7 @@ function updBuilding(b, dt) {
         if (UT[q.what]) spawnFrom(b, curType(p, lineOf(q.what) || q.what));
         else {
           applyTech(p, q.what);
+          if (q.what.startsWith('era')) G.fx.push({ t: 'era', x: (b.tx + b.size / 2) * TILE, y: (b.ty + b.size / 2) * TILE, owner: b.owner, life: 3 });
           if (b.owner === 0) emit('msg', `${TECH[q.what].name} complete!`, q.what.startsWith('era') ? 'era' : 'info');
           else if (q.what.startsWith('era')) emit('msg', `The enemy has reached the ${ERA_NAMES[p.era]}`, 'alert');
         }

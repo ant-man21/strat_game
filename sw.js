@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION whenever you change game files so phones pick up the update.
-const VERSION = 'botr-v4';
+const VERSION = 'botr-v5';
 const FILES = ['./', './index.html', './style.css', './manifest.webmanifest',
   './js/data.js', './js/engine.js', './js/ai.js', './js/render.js', './js/ui.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];

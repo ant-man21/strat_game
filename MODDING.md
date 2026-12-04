@@ -16,7 +16,9 @@ trooper: { name: 'Trooper', icon: '🔫', hp: 50, atk: 6, range: 5, cd: 1.5, spe
 Then add `'trooper'` to the building's `trains` list in `BT`. `cls` controls counters: `bonus: { cav: 10 }` deals +10 damage to cavalry. Drawing comes from `UNIT_ART[type]` in `js/render.js`; without an entry, the unit uses a generic soldier.
 
 ## Add a building
-Add an entry to `BT` (`size` is in tiles; `trains`, `techs`, `drop`, `pop`, `atk`/`arange` for towers). Then add it to `BUILD_MENU`. For custom art, add `BLD_ART[type]` in `render.js`.
+Add an entry to `BT` (`size` is in tiles; `trains`, `techs`, `drop`, `pop`, `atk`/`arange` for towers). Then add it to `BUILD_MENU`. For custom art, add `BLD_ART[type]` in `render.js` and its drawn height to `BH`.
+
+Building art is drawn once into a cached sprite (per type, colour and zoom level), so it can be as detailed as you like. Draw with the iso kit `K`: `K.box`, `K.courses` (stone blocks), `K.timber`, `K.gable`/`K.gableV`/`K.pyramid` (shingled roofs), `K.onL`/`K.onR` (windows: use `'#2e3d4d'`, `'#1f2a36'` or `'#3b5570'` for glazed windows, `'#1c1c22'`/`'#121216'` for arrow slits), `K.door`, `K.crenels`, and the props `K.barrel`, `K.crate`, `K.sack`, `K.logs`. Anything that moves must go through `K.flag(...)` or `K.anim((g, K, t) => { ... })`, which is replayed every frame on top of the cached sprite. Code that uses `t` directly is frozen into the sprite.
 
 ## Add a tech
 Add an entry to `TECH` with the `T_()` helper and list it in a building's `techs`. Effects are data, so no engine code is needed:

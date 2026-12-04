@@ -93,7 +93,8 @@ function onDown(e) {
   if (UI.paused) return;
   R.cv.setPointerCapture(e.pointerId);
   const [px0, py0] = cpos(e);
-  ptrs.set(e.pointerId, { x: px0, y: py0, sx: px0, sy: py0, t: performance.now(), mouse: e.pointerType === 'mouse', btn: e.button });
+  ptrs.set(e.pointerId, { x: px0, y: py0, sx: px0, sy: py0, t: performance.now(), mouse: e.pointerType === 'mouse', btn: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey });
+  UI.hover = null;
   clearTimeout(longTimer);
   if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
@@ -112,7 +113,7 @@ function onDown(e) {
 function onMove(e) {
   const p = ptrs.get(e.pointerId);
   const [ex, ey] = cpos(e);
-  if (!p) { if (e.pointerType === 'mouse') hoverPlace(ex, ey); return; }
+  if (!p) { if (e.pointerType === 'mouse') { hoverPlace(ex, ey); UI.hoverXY = [ex, ey]; updateHover(); } return; }
   const dx = ex - p.x, dy = ey - p.y;
   p.x = ex; p.y = ey;
   if (gesture && gesture.type === 'pinch') {
@@ -138,16 +139,17 @@ function onUp(e) {
   clearTimeout(longTimer);
   if (!p) return;
   ptrs.delete(e.pointerId);
-  if (gesture && gesture.type === 'box' && UI.box) { finishBox(); gesture = null; return; }
+  if (gesture && gesture.type === 'box' && UI.box) { finishBox(p.shift || e.shiftKey); gesture = null; return; }
   if (gesture && gesture.type === 'pinch') { if (ptrs.size === 0) gesture = null; return; }
-  if (!p.moved && !(gesture && gesture.type === 'pinch')) tap(p.x, p.y, p.mouse);
+  if (!p.moved && !(gesture && gesture.type === 'pinch')) tap(p.x, p.y, p.mouse, p);
   if (ptrs.size === 0) gesture = null;
 }
-function finishBox() {
+function finishBox(add) {
   const { x0, y0, x1, y1 } = UI.box; UI.box = null;
   const ax = Math.min(x0, x1), bx = Math.max(x0, x1), ay = Math.min(y0, y1), by = Math.max(y0, y1), pad = 10 * R.cam.z;
   let list = G.units.filter(u => { if (u.owner !== 0) return false; const [sx, sy] = w2s(u.x, u.y); return sx >= ax - pad && sx <= bx + pad && sy - 14 * R.cam.z >= ay - pad * 2 && sy - 14 * R.cam.z <= by + pad; });
   if (list.some(u => u.type !== 'worker') && list.some(u => u.type === 'worker') && list.filter(u => u.type !== 'worker').length >= list.length / 3) list = list.filter(u => u.type !== 'worker');
+  if (add) list = UI.sel.filter(e => e.k === 'u' && e.owner === 0).concat(list.filter(u => !UI.selSet.has(u.id)));
   if (list.length) setSel(list);
   if (UI.boxMode) { UI.boxMode = false; $('#b-box').classList.remove('on'); }
 }
@@ -161,7 +163,28 @@ function mouseCommand(sx, sy) {
   const [wx, wy] = s2w(sx, sy);
   issueCommand(wx, wy, pick(sx, sy, 4));
 }
-function tap(sx, sy, mouse) {
+// mouse hover: a little label + cursor that says what a click would do
+function updateHover() {
+  if (!UI.hoverXY || UI.paused || !G || ptrs.size) { UI.hover = null; return; }
+  const [x, y] = UI.hoverXY, h = UI.place ? null : pick(x, y, 4);
+  UI.hover = h;
+  const us = myUnits();
+  let cur = 'default';
+  if (UI.place) cur = 'copy';
+  else if (h && h.owner !== 0 && h.owner !== GAIA && us.length) cur = 'crosshair';
+  else if (h && (h.k === 'r' || (h.k === 'u' && isAnimal(h))) && us.some(u => u.type === 'worker')) cur = 'pointer';
+  else if (h) cur = 'pointer';
+  if (R.cv.style.cursor !== cur) R.cv.style.cursor = cur;
+}
+const RES_NAME = { tree: 'Tree', berry: 'Berry bush', gold: 'Gold mine', stone: 'Stone quarry', relic: 'Relic', carcass: 'Carcass' };
+function hoverInfo(e) {
+  if (!e || !entById.has(e.id)) return null;
+  if (e.k === 'r') return { name: RES_NAME[e.kind] || e.kind, sub: e.kind === 'relic' ? 'Carry to a Monastery' : `${Math.ceil(e.amt)} ${e.kind === 'tree' ? 'wood' : e.kind === 'berry' || e.kind === 'carcass' ? 'food' : e.kind} left` };
+  const own = e.owner === GAIA ? null : G.players[e.owner];
+  const name = e.k === 'u' ? UT[e.type].name : BT[e.type].name, max = e.k === 'u' ? maxHp(e) : bMaxHp(e);
+  return { name, col: own && own.color, who: own ? (e.owner === 0 ? 'You' : (CIVS[own.civ] && CIVS[own.civ].name) || 'Enemy') : '', hp: e.hp, max, sub: e.k === 'b' && !e.built ? `Building… ${Math.floor(e.prog * 100)}%` : e.k === 'u' && e.carry > 1 ? `Carrying ${Math.floor(e.carry)} ${e.carryType}` : '' };
+}
+function tap(sx, sy, mouse, mods = {}) {
   const [wx, wy] = s2w(sx, sy);
   if (UI.place) {
     const s = BT[UI.place.type].size, tx = Math.floor(wx / TILE - s / 2 + 0.5), ty = Math.floor(wy / TILE - s / 2 + 0.5);
@@ -176,8 +199,13 @@ function tap(sx, sy, mouse) {
   }
   const hit = pick(sx, sy, mouse ? 4 : 14);
   if (UI.amove) { issueCommand(wx, wy, hit); UI.amove = false; updatePanel(true); return; }
-  if (mouse) { // desktop: left click = select
-    if (hit) selectHit(hit); else setSel([]);
+  if (mouse) { // desktop: left click = select; shift-click adds/removes, ctrl-click = all of that type on screen
+    if (hit && hit.k === 'u' && hit.owner === 0 && mods.shift) {
+      const mine = UI.sel.filter(e => e.k === 'u' && e.owner === 0);
+      setSel(UI.selSet.has(hit.id) ? mine.filter(e => e.id !== hit.id) : mine.concat([hit])); return;
+    }
+    if (hit && hit.k === 'u' && hit.owner === 0 && mods.ctrl) { UI.lastTap = { t: performance.now(), id: hit.id }; selectHit(hit); return; }
+    if (hit) selectHit(hit); else if (!mods.shift) setSel([]);
     return;
   }
   const us = myUnits();
@@ -467,6 +495,19 @@ function toggleBell() {
   else { ringBell(0); toast('🔔 Town Bell! Villagers take shelter', 'alert'); }
   updatePanel(true);
 }
+// control groups: Ctrl/Cmd+1-9 saves the selection, Shift+n adds to it, n selects it (twice = jump there)
+UI.groups = {};
+function controlGroup(n, set, add) {
+  const mine = UI.sel.filter(e => e.owner === 0).map(e => e.id);
+  if (set || (add && !UI.groups[n])) { UI.groups[n] = mine; toast(mine.length ? `Group ${n} saved (${mine.length})` : `Group ${n} cleared`, 'info'); return; }
+  if (add) { UI.groups[n] = [...new Set(UI.groups[n].concat(mine))]; toast(`Group ${n}: ${UI.groups[n].length}`, 'info'); return; }
+  const list = (UI.groups[n] || []).map(id => entById.get(id)).filter(e => e && e.owner === 0 && !e.inside);
+  if (!list.length) { toast(`Group ${n} is empty — Ctrl+${n} saves the selection`, 'warn'); return; }
+  const now = performance.now();
+  if (UI.lastGroup && UI.lastGroup.n === n && now - UI.lastGroup.t < 400) { const [x, y] = entCenter(list[0]); centerOn(x, y); }
+  UI.lastGroup = { n, t: now };
+  setSel(list);
+}
 function goHome() { const th = G.buildings.find(b => b.owner === 0 && b.type === 'townhall') || G.buildings.find(b => b.owner === 0); if (th) { const [x, y] = entCenter(th); centerOn(x, y); } }
 
 // ---------------------------------------------------------------- menus
@@ -536,11 +577,13 @@ function frame(now) {
     if (G.over) { setTimeout(endGame, 1500); }
     saveT += dt; if (saveT > 30) { saveT = 0; saveGame(); }
   }
+  hoverT -= dt; if (hoverT <= 0) { hoverT = 0.12; updateHover(); }
   render(now);
   panelT -= dt; if (panelT <= 0) { panelT = 0.25; updatePanel(false); }
   miniT -= dt; if (miniT <= 0) { miniT = 0.3; renderMini(mini); }
 }
 const keys = {};
+let hoverT = 0;
 
 // ---------------------------------------------------------------- boot
 function boot() {
@@ -553,7 +596,15 @@ function boot() {
   cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
   cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
   cv.addEventListener('contextmenu', e => e.preventDefault());
-  cv.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = cpos(e); zoomAt(x, y, R.cam.z * (e.deltaY < 0 ? 1.12 : 0.89)); }, { passive: false });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault(); if (UI.paused) return;
+    const [x, y] = cpos(e), k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1, dx = e.deltaX * k, dy = e.deltaY * k;
+    const wheelMouse = e.deltaMode !== 0 || (dx === 0 && ((e.wheelDeltaY && e.wheelDeltaY % 120 === 0) || (Number.isInteger(dy) && Math.abs(dy) >= 50)));
+    if (e.ctrlKey) zoomAt(x, y, R.cam.z * Math.exp(-dy * 0.012));                 // trackpad pinch (and ctrl+wheel)
+    else if (wheelMouse) zoomAt(x, y, R.cam.z * (dy < 0 ? 1.12 : 0.89));           // mouse wheel notch
+    else { R.cam.x += dx / R.cam.z; R.cam.y += dy / R.cam.z; clampCam(); }       // two-finger trackpad scroll pans
+  }, { passive: false });
+  cv.addEventListener('pointerleave', () => { UI.hoverXY = null; UI.hover = null; });
   // minimap tap/drag
   const miniW = e => { const r = mini.getBoundingClientRect(); return miniToWorld((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
   const miniJump = e => { const [x, y] = miniW(e); centerOn(x, y); };
@@ -584,15 +635,22 @@ function boot() {
   document.addEventListener('visibilitychange', () => { if (document.hidden && G && !UI.paused) pause(); else if (document.hidden) saveGame(); });
   window.addEventListener('pagehide', saveGame);
   window.addEventListener('keydown', e => {
-    keys[e.key] = true;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    keys[e.key.length === 1 ? e.key.toLowerCase() : e.key] = true;
     if (!G || UI.paused) { if (e.key === 'Escape' && G && !G.over) resume(); return; }
+    const dm = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+    if (dm) { e.preventDefault(); controlGroup(+dm[2], e.ctrlKey || e.metaKey, e.shiftKey); return; }
+    if (e.key === '+' || e.key === '=') zoomAt(R.w / 2, R.h / 2, R.cam.z * 1.15);
+    if (e.key === '-' || e.key === '_') zoomAt(R.w / 2, R.h / 2, R.cam.z / 1.15);
+    if (e.key === ' ') { e.preventDefault(); if (UI.sel.length) { const [x, y] = entCenter(UI.sel[0]); centerOn(x, y); } else if (G.aiState.ping) centerOn(G.aiState.ping.x, G.aiState.ping.y); }
     if (e.key === 'Escape') { if (UI.place) cancelPlace(); else if (UI.sel.length) setSel([]); else pause(); }
     if (e.key === '.') idleWorker();
     if (e.key === 'h' || e.key === 'H') goHome();
     if (e.key === 'b' || e.key === 'B') toggleBell();
     if (e.key === 'Delete') onCmd({ target: { closest: () => ({ dataset: { act: 'delete' } }) }, preventDefault() {}, stopPropagation() {} });
   });
-  window.addEventListener('keyup', e => { keys[e.key] = false; });
+  window.addEventListener('keyup', e => { keys[e.key.length === 1 ? e.key.toLowerCase() : e.key] = false; });
+  window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
   listeners.msg.push((m, kind, e) => { if (!G.ready) return; toast(m, kind); if (e && kind === 'alert') { const [x, y] = entCenter(e); G.aiState.ping = { x, y, t: G.time }; if (navigator.vibrate) navigator.vibrate([30, 40, 30]); } });
   listeners.kill.push(e => { if (UI.selSet.has(e.id)) setSel(UI.sel.filter(x => x.id !== e.id)); });
   showMenu('main');

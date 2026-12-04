@@ -120,3 +120,12 @@ td, th { padding: 3px 6px; border-bottom: 1px solid #5a463066; } th { color: #ff
   #mini { width: 100px; height: 100px; }
   .tb { width: 34px; height: 28px; font-size: 15px; } .res { min-width: 50px; } .card { padding: 10px 14px; } h1 { font-size: 24px; }
 }
+/* narrow phones in portrait: resources on one row, buttons on a second */
+@media (orientation: portrait) and (max-width: 560px) {
+  #top { flex-wrap: wrap; row-gap: 4px; gap: 4px; }
+  #top .spacer { flex-basis: 100%; height: 0; }
+  #top .res { flex: 1; justify-content: center; }
+  #top .tb { flex: 1; width: auto; }
+  #minibox { top: 92px; }
+  #toasts { top: 200px; }
+}
