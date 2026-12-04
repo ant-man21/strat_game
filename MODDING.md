@@ -19,7 +19,17 @@ Then add `'trooper'` to the building's `trains` list in `BT`. `cls` controls cou
 Add an entry to `BT` (`size` is in tiles; `trains`, `techs`, `drop`, `pop`, `atk`/`arange` for towers). Then add it to `BUILD_MENU`. For custom art, add `BLD_ART[type]` in `render.js`.
 
 ## Add a tech
-Add an entry to `TECH`, list it in a building's `techs`, and add its effect to the `switch` in `applyTech()` in `js/engine.js`.
+Add an entry to `TECH` with the `T_()` helper and list it in a building's `techs`. Effects are data, so no engine code is needed:
+```js
+plasma: T_('Plasma Cells', '🔋', { gold: 200 }, 40, 3, 'Ranged +2 attack, archers +1 range.', [['atk', 'ranged', 2], ['rng', 'ranged', 1]], { req: 'rng1' }),
+```
+Effect kinds: `atk` (melee | ranged | bld | siege), `arm` cls melee pierce, `hp` cls multiplier (`mil` = all military, `bld` = buildings), `hpAdd`, `spd`, `rof`, `rng`, `gather` (tree | berry | gold | stone | farm | carcass | all), `carry`, `los`, `build`, `heal`, `farm`, `fee`. Extras: `req` (prerequisite tech), `civ` (civ-only) and `upg` (a unit line upgrade, see below).
+
+## Unit upgrade lines
+`LINES` lists each line, from the base unit up: `militia: ['militia', 'footman', 'swordsman', 'blademaster']`. A tech with `upg: 'footman'` turns every existing militia into a footman, and the barracks trains footmen from then on. Buildings only list the base unit in `trains`.
+
+## Animals, relics, market
+Animals are `cls: 'animal'` units owned by Gaia (player 2). Use `herd` (sheep: claimed by walking near them), `flee` (deer), `fights` (boar) and `hostile` (wolves), plus `food` for the meat left on the carcass. Relics give `RELIC_GOLD` gold per second each while stored in a building with `relics: true`. Buildings with `market: true` enable trading; `MARKET_FEE` sets the base fee.
 
 ## Add a civilization
 ```js

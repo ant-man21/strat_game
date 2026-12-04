@@ -11,6 +11,8 @@ Gather resources with villagers, build a town, advance through four ages, train 
    **Android (Chrome):** tap ⋮ → **Install app** (or **Add to Home screen**).
 3. Launch it from the home-screen icon. It opens fullscreen in landscape.
 
+**Content:** 28 soldier types across upgrade lines (Militia → Footman → Swordsman → Blademaster, Spearman → Pikeman → Halberdier, Archer → Crossbowman → Marksman, cavalry and siege lines), monks, a unique unit for each civ, and 18 buildings including Market, Monastery, University, Siege Workshop, Keep, walls and gates. There are 60+ technologies. Sheep, deer, boar and wolves roam the map, and relics give gold when stored in a Monastery.
+
 The game auto-saves when you leave the app. Tap **Continue** on the main menu to resume.
 
 ## Controls

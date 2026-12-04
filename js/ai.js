@@ -34,10 +34,11 @@ function aiSpot(p, type, ax, ay, opts = {}) {
 
 function aiThink(p, st) {
   const D = DIFFS[G.diff];
-  const mine = G.units.filter(u => u.owner === p.id);
+  const mine = G.units.filter(u => u.owner === p.id && !isAnimal(u));
   const blds = G.buildings.filter(b => b.owner === p.id);
   const workers = mine.filter(u => u.type === 'worker');
-  const army = mine.filter(u => u.type !== 'worker');
+  const army = mine.filter(u => isMil(UT[u.type].cls));
+  const monks = mine.filter(u => UT[u.type].cls === 'monk');
   const th = blds.find(b => b.type === 'townhall' && b.built) || blds.find(b => b.type === 'townhall');
   const home = th ? entCenter(th) : (blds[0] ? entCenter(blds[0]) : (workers[0] ? [workers[0].x, workers[0].y] : null));
   if (!home) return;
@@ -71,19 +72,20 @@ function aiThink(p, st) {
   // -------- rebuild town hall
   if (!th && workers.length && canAfford(p, BT.townhall.cost)) { const era = p.era; p.era = Math.max(2, p.era); tryBuild('townhall', hx, hy, 3); p.era = era; }
 
+  let wantAge = false;
+  if (eraTarget && !ageing && !techAvailable(p, eraTarget)) {
+    const need = { era2: 10, era3: 16, era4: 22 }[eraTarget];
+    const late = { era2: 0, era3: 0, era4: G.diff === 'easy' ? 1e9 : 1200 }[eraTarget];
+    wantAge = workers.length >= Math.min(need, D.workers - 2) && G.time > late;
+  }
   // -------- villagers
   if (th && th.built) {
     const qWorkers = th.queue.filter(q => q.what === 'worker').length;
     if (workers.length + qWorkers < D.workers && th.queue.length < 2 && p.pop < p.popCap) queueTrain(th, 'worker');
-    if (eraTarget && !ageing && !techAvailable(p, eraTarget)) {
-      const need = { era2: 10, era3: 16, era4: 22 }[eraTarget];
-      const late = { era2: 0, era3: 0, era4: G.diff === 'easy' ? 1e9 : 1500 }[eraTarget];
-      if (workers.length >= Math.min(need, D.workers - 2) && G.time > late && canAfford(p, TECH[eraTarget].cost)) queueTrain(th, eraTarget);
-    }
-    if (!p.techs.loom && workers.length > 12 && p.res.gold > 120) queueTrain(th, 'loom');
-    if (!p.techs.carts && p.era >= 2 && workers.length > 18 && p.res.food > 400 && p.res.wood > 250) queueTrain(th, 'carts');
+    if (wantAge && canAfford(p, TECH[eraTarget].cost)) queueTrain(th, eraTarget);
+    if (th.queue.length < 3) for (const t of ['garb', 'packframes', 'oxcarts']) if (!techAvailable(p, t) && workers.length > 12 && p.res.food > 350 && canAfford(p, TECH[t].cost)) { queueTrain(th, t); break; }
   }
-  const saving = eraTarget && !ageing && workers.length >= 10 && TECH[eraTarget] && !techAvailable(p, eraTarget) ? TECH[eraTarget].cost : null;
+  const saving = wantAge && (eraTarget !== 'era4' || army.length >= D.armyMin) ? TECH[eraTarget].cost : null;
   const spare = (cost) => { if (!canAfford(p, cost)) return false; if (!saving) return true; for (const r in cost) if (saving[r] && p.res[r] - cost[r] < saving[r]) return false; return true; };
 
   // -------- buildings
@@ -97,7 +99,7 @@ function aiThink(p, st) {
   }
   // storehouses near wood / gold (high priority: saves long walks)
   let needCamp = false;
-  if (workers.length >= 4 && !building('camp')) {
+  if (workers.length >= 4 && !building('camp') && count('camp') < 2 + p.era * 2) {
     for (const kind of ['tree', 'gold', 'stone']) {
       if (kind === 'stone' && p.era < 2) continue;
       const r = findRes({ x: home[0], y: home[1], owner: p.id, type: 'worker' }, kind, 30);
@@ -117,6 +119,18 @@ function aiThink(p, st) {
   if (p.era >= 3) {
     if (!count('workshop') && spare(BT.workshop.cost)) tryBuild('workshop', hx, hy, 1, { minR: 5 });
     if (!count('keep') && G.diff !== 'easy' && p.res.stone >= 650) tryBuild('keep', hx, hy, 3, { minR: 4 });
+    if (!count('monastery') && workers.length >= D.workers - 4 && spare(BT.monastery.cost)) tryBuild('monastery', hx, hy, 1, { minR: 5 });
+    if (!count('university') && workers.length >= D.workers - 2 && spare(BT.university.cost)) tryBuild('university', hx, hy, 1, { minR: 5 });
+  }
+  if (p.era >= 2 && !count('market') && workers.length >= D.workers - 2 && spare(BT.market.cost)) tryBuild('market', hx, hy, 1, { minR: 6 });
+  if (p.era >= 2 && count('tower') < (G.diff === 'hard' ? 2 : 1) && workers.length >= D.workers - 4 && p.res.stone > 200 && spare(BT.tower.cost)) {
+    const g = findRes({ x: home[0], y: home[1], owner: p.id, type: 'worker' }, 'gold', 20); if (g) tryBuild('tower', g.tx, g.ty, 1, { minR: 2 });
+  }
+  { // sell hoarded resources / buy what we're starving for
+    if (count('market') && hasBuilding(p.id, 'market')) {
+      for (const r of ['food', 'wood', 'stone']) if (p.res[r] > 1500 && p.res.gold < 300) marketTrade(p, r, false);
+      for (const r of ['food', 'wood']) if (p.res[r] < 50 && p.res.gold > 600) marketTrade(p, r, true);
+    }
   }
   // farms when berries run out
   const berriesLeft = G.resources.filter(r => r.kind === 'berry' && Math.hypot(r.tx - hx, r.ty - hy) < 15).length;
@@ -141,7 +155,7 @@ function aiThink(p, st) {
     for (const r of RES) ratios[r] /= tot;
   }
   const cnt = { food: 0, wood: 0, gold: 0, stone: 0 };
-  for (const w of workers) if (w.state === 'gather') cnt[RES_KIND_TYPE[w.resKind]]++;
+  for (const w of workers) if (w.state === 'gather') cnt[RES_KIND_TYPE[w.resKind]]++; else if (w.state === 'hunt') cnt.food++;
   // rebalance: move a couple of workers from over- to under-staffed resources
   for (let k = 0; k < 2; k++) {
     let over = null, under = null, om = 1.5, um = 1.5;
@@ -157,35 +171,50 @@ function aiThink(p, st) {
     let bestT = 'wood', bestDef = -1e9;
     for (const r of RES) { const def = ratios[r] * workers.length - cnt[r]; if (def > bestDef) { bestDef = def; bestT = r; } }
     let target = null;
-    if (bestT === 'food') target = findRes(w, 'farm', 30) || findRes(w, 'berry', 18);
+    if (bestT === 'food') target = findRes(w, 'carcass', 14) || (G.time < 600 ? findRes(w, 'hunt', 12) : null) || findRes(w, 'farm', 30) || findRes(w, 'berry', 18) || findRes(w, 'hunt', 16);
     else target = findRes(w, { wood: 'tree', gold: 'gold', stone: 'stone' }[bestT], 60);
     if (!target) target = findRes(w, 'tree', 60) || findRes(w, 'gold', 60);
     if (target) { cmdGather(w, target); cnt[bestT]++; }
   }
 
   // -------- techs
-  const forge = blds.find(b => b.type === 'forge' && b.built);
-  if (forge && !forge.queue.length) for (const t of ['blades', 'fletch', 'mail']) if (!techAvailable(p, t) && spare(TECH[t].cost)) { queueTrain(forge, t); break; }
-  const camp = blds.find(b => b.type === 'camp' && b.built);
-  if (camp && !camp.queue.length) for (const t of ['saws', 'picks']) if (!techAvailable(p, t) && spare(TECH[t].cost)) { queueTrain(camp, t); break; }
-  const mill = blds.find(b => b.type === 'mill' && b.built);
-  if (mill && !mill.queue.length && farms > 4 && !techAvailable(p, 'plough') && spare(TECH.plough.cost)) queueTrain(mill, 'plough');
-  const keep = blds.find(b => b.type === 'keep' && b.built);
-  if (keep && !techAvailable(p, 'elite') && spare(TECH.elite.cost) && army.length > 10) queueTrain(keep, 'elite');
+  // research: every idle research building picks the first affordable tech on its list (eco first)
+  const TECH_PRI = { camp: 1, mill: 1, townhall: 0, forge: 2, barracks: 3, range: 3, stable: 3, workshop: 4, keep: 4, university: 5, monastery: 6, market: 7 };
+  if (G.time > 240) for (const b of blds) {
+    const B = BT[b.type]; if (!b.built || !B.techs || b.type === 'townhall' || b.queue.length) continue;
+    if (TECH_PRI[b.type] >= 2 && army.length < 4) continue;
+    if (b.type === 'mill' && farms < 4) continue;
+    for (const t of B.techs) {
+      if (techAvailable(p, t)) continue;
+      const T = TECH[t];
+      if (T.upg && !army.some(u => lineOf(u.type) === lineOf(T.upg)) && !blds.some(o => BT[o.type].trains && BT[o.type].trains.includes(lineOf(T.upg)) && o.built)) continue;
+      if (spare(T.cost)) { queueTrain(b, t); break; }
+    }
+  }
+  // monks: fetch relics, otherwise follow the army and heal
+  for (const m of monks) {
+    if (m.state !== 'idle') continue;
+    if (m.relic) { updRelicCmd(m); continue; }
+    if (blds.some(b => b.type === 'monastery' && b.built)) { const r = G.resources.filter(r => r.kind === 'relic').sort((a, b) => dist(tcx(a.tx), tcx(a.ty), m.x, m.y) - dist(tcx(b.tx), tcx(b.ty), m.x, m.y))[0]; if (r && !monks.some(o => o.state === 'relic' && o.tgt === r.id)) { cmdGather(m, r); continue; } }
+    const a = army[Math.floor(Math.random() * army.length)]; if (a && dist(a.x, a.y, m.x, m.y) > TILE * 4) cmdMove(m, a.x, a.y);
+  }
 
   // -------- army production (counters what the enemy fields)
   const foe = { inf: 0, arch: 0, cav: 0, siege: 0 };
-  for (const u of G.units) if (u.owner !== p.id && foe[UT[u.type].cls] !== undefined) foe[UT[u.type].cls]++;
+  for (const u of G.units) if (u.owner !== p.id && u.owner !== GAIA && foe[UT[u.type].cls] !== undefined) foe[UT[u.type].cls]++;
   const civ = p.civ;
   const prefs = (bt) => {
-    const opts = BT[bt].trains.map(t => t === '@unique' ? uniqueOf(p) : t).filter(t => !unitAvailable(p, t));
+    const opts = BT[bt].trains.map(t => curType(p, t)).filter(t => !unitAvailable(p, t));
     if (!opts.length) return null;
     const score = t => {
       const T = UT[t]; let s = 1 + Math.random() * 0.6 + T.era * 0.3;
       if (T.bonus) for (const c in T.bonus) s += (foe[c] || 0) * 0.15;
       if (T.cls === 'cav' && civ === 'steppe') s += 0.6;
       if (T.cls === 'arch' && civ === 'vale') s += 0.6;
-      if (t === 'ram') s = army.filter(u => u.type === 'ram').length < 2 ? 1.6 : 0;
+      if (lineOf(t) === 'ram') s = army.filter(u => lineOf(u.type) === 'ram').length < 2 ? 1.6 : 0;
+      if (lineOf(t) === 'catapult') s = army.filter(u => lineOf(u.type) === 'catapult').length < 2 ? 1.3 : 0;
+      if (t === 'trebuchet') s = army.filter(u => u.type === 'trebuchet').length < 1 && p.era >= 4 ? 1.2 : 0;
+      if (t === 'monk') s = monks.length < 3 ? 1.4 : 0;
       if (t === 'militia' && p.era > 2) s *= 0.3;
       if (t === 'scout' && p.era >= 3) s *= 0.5;
       return s;
@@ -194,7 +223,7 @@ function aiThink(p, st) {
     return opts[0];
   };
   for (const b of blds) {
-    if (!b.built || !BT[b.type].trains || b.type === 'townhall' || b.queue.length >= 2) continue;
+    if (!b.built || !BT[b.type].trains || b.type === 'townhall' || b.queue.filter(q => UT[q.what]).length >= 2) continue;
     const t = prefs(b.type); if (!t) continue;
     if (p.pop + 1 > p.popCap) break;
     if (p.era === 1 && army.length >= 4 && G.time < D.firstAttack * 0.7) continue; // focus economy early
@@ -202,44 +231,60 @@ function aiThink(p, st) {
   }
 
   // -------- defense
-  const threat = G.units.find(u => u.owner !== p.id && Math.hypot(u.x / TILE - hx, u.y / TILE - hy) < 16);
+  const threat = G.units.find(u => u.owner !== p.id && u.owner !== GAIA && Math.hypot(u.x / TILE - hx, u.y / TILE - hy) < 16);
   if (threat) {
     for (const u of army) if (u.state === 'idle' || (u.state === 'move' && !st.attacking) || (!st.attacking && u.state !== 'attack')) { cmdMove(u, threat.x, threat.y, true); }
     if (!army.length) { // villagers fight back against light raids
-      const raiders = G.units.filter(u => u.owner !== p.id && Math.hypot(u.x / TILE - hx, u.y / TILE - hy) < 10).length;
+      const raiders = G.units.filter(u => u.owner !== p.id && u.owner !== GAIA && Math.hypot(u.x / TILE - hx, u.y / TILE - hy) < 10).length;
       if (raiders <= 3) for (const w of workers.slice(0, raiders * 3)) if (w.underAttack > 0) cmdAttack(w, threat);
     }
   }
 
-  // -------- attack waves
-  const ready = army.filter(u => u.state !== 'attack').length;
+  // -------- attack waves: gather at a staging point, then march together at the slowest unit's pace
   if (!st.attacking && G.time > D.firstAttack && army.length >= D.armyMin + st.waveN * 2 && G.time - st.lastWave > D.wave && !threat) {
-    st.attacking = true; st.lastWave = G.time; st.waveN++;
-    if (p.id !== 0 || true) emit('msg', st.waveN === 1 ? 'Enemy army spotted marching toward you!' : 'Another enemy attack wave is coming!', 'alert');
-  }
-  if (st.attacking) {
     const target = aiPickTarget(p, home);
-    if (!target || army.length < 3) { st.attacking = false; for (const u of army) cmdMove(u, home[0] + (Math.random() - 0.5) * 128, home[1] + (Math.random() - 0.5) * 128); }
+    if (target) {
+      const [tx, ty] = entCenter(target), dx = tx - home[0], dy = ty - home[1], d = Math.hypot(dx, dy) || 1;
+      const f = nearestFree(Math.floor((home[0] + dx / d * 9 * TILE) / TILE), Math.floor((home[1] + dy / d * 9 * TILE) / TILE));
+      st.attacking = 'stage'; st.stage = f ? [tcx(f[0]), tcx(f[1])] : home; st.stageT = G.time; st.lastWave = G.time; st.waveN++;
+      formation(army, st.stage[0], st.stage[1], false);
+      emit('msg', st.waveN === 1 ? 'Enemy army spotted marching toward you!' : 'Another enemy attack wave is coming!', 'alert');
+    }
+  }
+  if (st.attacking === 'stage') {
+    const near = army.filter(u => dist(u.x, u.y, st.stage[0], st.stage[1]) < TILE * 6).length;
+    if (near >= army.length * 0.8 || G.time - st.stageT > 30) {
+      st.attacking = true;
+      const target = aiPickTarget(p, home);
+      if (target) { const [tx, ty] = entCenter(target); formation(army, tx, ty, true, true); for (const u of army) if (UT[u.type].onlyBuildings && target.k === 'b') cmdAttack(u, target); }
+    } else for (const u of army) if (u.state === 'idle' && dist(u.x, u.y, st.stage[0], st.stage[1]) > TILE * 6) cmdMove(u, st.stage[0], st.stage[1]);
+  } else if (st.attacking) {
+    const target = aiPickTarget(p, home);
+    if (!target || army.length < 3) { st.attacking = false; formation(army, home[0], home[1], false); }
     else {
       const [tx, ty] = entCenter(target);
       for (const u of army) if (u.state === 'idle' || (u.state === 'move' && !u.amove)) {
-        if (UT[u.type].onlyBuildings) cmdAttack(u, target); else cmdMove(u, tx + (Math.random() - 0.5) * 64, ty + (Math.random() - 0.5) * 64, true);
+        u.gs = 0;
+        if (UT[u.type].onlyBuildings) { if (target.k === 'b') cmdAttack(u, target); else cmdMove(u, tx, ty); }
+        else cmdMove(u, tx + (Math.random() - 0.5) * 64, ty + (Math.random() - 0.5) * 64, true);
       }
     }
   }
-  void ready;
+
 }
 
 function aiPickTarget(p, home) {
   let best = null, bd = 1e18;
   for (const b of G.buildings) {
-    if (b.owner === p.id || G.players[b.owner].defeated) continue;
+    if (b.owner === p.id || b.owner === GAIA || G.players[b.owner].defeated) continue;
     const [cx, cy] = entCenter(b);
     let d = (cx - home[0]) ** 2 + (cy - home[1]) ** 2;
     if (b.type === 'townhall') d *= 0.6;
     if (BT[b.type].farm) d *= 1.3;
     if (d < bd) { bd = d; best = b; }
   }
-  if (!best) for (const u of G.units) { if (u.owner === p.id) continue; const d = (u.x - home[0]) ** 2 + (u.y - home[1]) ** 2; if (d < bd) { bd = d; best = u; } }
+  if (!best) for (const u of G.units) { if (u.owner === p.id || u.owner === GAIA || isAnimal(u)) continue; const d = (u.x - home[0]) ** 2 + (u.y - home[1]) ** 2; if (d < bd) { bd = d; best = u; } }
   return best;
 }
+
+function updRelicCmd(m) { m.state = 'relic'; m.sub = 'store'; m.tgt = 0; }

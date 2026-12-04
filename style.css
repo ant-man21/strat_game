@@ -10,7 +10,7 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 #top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 6px;
   padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left));
   background: linear-gradient(#2a2016f2, #1d160ee6); border-bottom: 2px solid #6b5332; box-shadow: 0 2px 8px #0008; z-index: 5; }
-body:not(.ingame) #top, body:not(.ingame) #bottom { display: none; }
+body:not(.ingame) #top { display: none; }
 .res { display: flex; align-items: center; gap: 3px; background: #0006; border: 1px solid #5a4630; border-radius: 6px; padding: 2px 6px; min-width: 58px; }
 .res b { font-variant-numeric: tabular-nums; font-size: 13px; }
 .res.warn { border-color: #e44; color: #ffb3a8; }
@@ -22,12 +22,16 @@ body:not(.ingame) #top, body:not(.ingame) #bottom { display: none; }
 .tb sup { position: absolute; top: -4px; right: -4px; background: #e53; color: #fff; font-size: 10px; border-radius: 8px; padding: 0 4px; font-weight: 700; }
 .tb sup:empty { display: none; }
 
-/* ---------- bottom panel ---------- */
-#bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; align-items: stretch;
-  padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
-  background: linear-gradient(#2a2016f0, #18120bf5); border-top: 2px solid #6b5332; box-shadow: 0 -2px 8px #0008; z-index: 5; height: 112px; }
-#mini { width: 100px; height: 100px; border: 2px solid #6b5332; border-radius: 4px; background: #000; flex: none; touch-action: none; image-rendering: pixelated; }
-#info { width: 190px; flex: none; overflow: hidden; font-size: 12.5px; }
+/* ---------- left sidebar (landscape) ---------- */
+body:not(.ingame) #side, body:not(.ingame) #minibox { display: none; }
+#side { position: absolute; left: 0; top: 42px; bottom: 0; width: calc(184px + env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 6px;
+  padding: 6px 6px max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  background: linear-gradient(90deg, #241a10f2, #1d160ee8); border-right: 2px solid #6b5332; box-shadow: 2px 0 8px #0008; z-index: 5; transition: transform .15s; }
+#side.empty { transform: translateX(-100%); box-shadow: none; }
+#minibox { position: absolute; right: max(6px, env(safe-area-inset-right)); bottom: max(6px, env(safe-area-inset-bottom)); z-index: 5;
+  border: 2px solid #6b5332; border-radius: 6px; background: #000c; padding: 2px; box-shadow: 0 2px 8px #0009; }
+#mini { width: 118px; height: 118px; display: block; touch-action: none; image-rendering: pixelated; }
+#info { flex: none; overflow: hidden; font-size: 12.5px; }
 #info .ttl { font-weight: 700; font-size: 14px; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #info .ttl small { color: #f77; font-weight: 400; }
 #info .sub { opacity: .85; margin-top: 3px; }
@@ -41,8 +45,9 @@ body:not(.ingame) #top, body:not(.ingame) #bottom { display: none; }
 .q { position: relative; width: 34px; height: 34px; border-radius: 5px; border: 1px solid #6b5332; background: #3a2c1c; font-size: 17px; padding: 0; overflow: hidden; }
 .q b { position: absolute; left: 0; bottom: 0; height: 3px; background: #ffd76a; }
 .q small { position: absolute; right: 2px; bottom: 0; font-size: 10px; font-weight: 700; text-shadow: 0 1px 2px #000; }
-#cmds { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; overflow-y: auto; touch-action: pan-y; }
-.cmd { width: 50px; height: 48px; border-radius: 7px; border: 1px solid #8a6a3e; background: linear-gradient(#4a3822, #33261a);
+#cmds { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); align-content: start; gap: 4px; overflow-y: auto; touch-action: pan-y; }
+#cmds .sec { grid-column: 1 / -1; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: .6; margin-top: 2px; }
+.cmd { width: 100%; height: 50px; position: relative; border-radius: 7px; border: 1px solid #8a6a3e; background: linear-gradient(#4a3822, #33261a);
   display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1px; gap: 0; }
 .cmd:active { transform: scale(.94); background: #6a5030; }
 .cmd .ic { font-size: 21px; line-height: 24px; }
@@ -52,17 +57,18 @@ body:not(.ingame) #top, body:not(.ingame) #bottom { display: none; }
 .cmd.dis { opacity: .45; }
 .cmd.on { border-color: #ffd76a; background: #7a5a24; }
 .cmd.danger { border-color: #a33; }
-.hint { font-size: 11px; opacity: .6; align-self: center; padding: 0 4px; width: 100%; order: 99; }
+.hint { font-size: 11px; opacity: .6; grid-column: 1 / -1; }
+.cmd .lv { position: absolute; top: 1px; right: 3px; font-size: 9px; color: #ffd76a; font-weight: 700; }
 
 /* ---------- tips / toasts ---------- */
-#tip { position: absolute; left: 50%; transform: translateX(-50%); bottom: 124px; background: #111d; border: 1px solid #8a6a3e; border-radius: 8px;
+#tip { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; background: #111d; border: 1px solid #8a6a3e; border-radius: 8px;
   padding: 6px 10px; max-width: 80vw; font-size: 13px; z-index: 8; pointer-events: none; }
-#toasts { position: absolute; top: 46px; left: 10px; max-width: 46vw; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; z-index: 7; pointer-events: none; }
+#toasts { position: absolute; top: 48px; right: 10px; max-width: 46vw; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; z-index: 7; pointer-events: none; }
 .toast { background: #000a; padding: 3px 10px; border-radius: 12px; font-size: 12px; transition: opacity .6s; border: 1px solid #fff2; }
 .toast.warn { color: #ffcf7a; } .toast.alert { color: #ff7a6a; border-color: #f55a; font-weight: 600; }
 .toast.era { color: #ffd76a; border-color: #ffd76a88; font-weight: 600; } .toast.unit { opacity: .8; font-size: 12px; }
 .toast.fade { opacity: 0; }
-#placebar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 124px; display: flex; gap: 8px; align-items: center; z-index: 6;
+#placebar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; display: flex; gap: 8px; align-items: center; z-index: 6;
   background: #000c; padding: 6px 8px; border-radius: 12px; border: 1px solid #8a6a3e; }
 #placebar[hidden], #tip[hidden] { display: none; }
 #placehint { font-size: 12px; max-width: 280px; }
@@ -100,14 +106,17 @@ td, th { padding: 3px 6px; border-bottom: 1px solid #5a463066; } th { color: #ff
 @media (orientation: portrait) {
   .portrait-hint { display: block; }
   #civs { flex-direction: column; }
-  #bottom { height: auto; flex-wrap: wrap; }
-  #info { flex: 1; width: auto; }
-  #cmds { flex-basis: 100%; max-height: 112px; }
+  #side { top: auto; width: auto; right: 0; height: 200px; flex-direction: row; border-right: 0; border-top: 2px solid #6b5332; padding-left: 6px; }
+  #side.empty { transform: translateY(100%); }
+  #info { width: 130px; }
+  #cmds { grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); }
+  #minibox { bottom: auto; top: 48px; } #mini { width: 96px; height: 96px; }
+  #toasts { top: 150px; }
   .res { min-width: 0; padding: 2px 4px; } .era, .clock { display: none; }
-  #tip, #placebar { bottom: 230px; }
+  body.selp #tip, body.selp #placebar { bottom: 214px; }
 }
 @media (max-height: 380px) and (orientation: landscape) {
-  #bottom { height: 98px; } #mini { width: 86px; height: 86px; } .cmd { width: 44px; height: 42px; } .cmd .ic { font-size: 19px; line-height: 21px; }
-  #info { width: 160px; } #tip, #placebar { bottom: 106px; }
+  #side { top: 36px; width: calc(168px + env(safe-area-inset-left)); } .cmd { height: 44px; } .cmd .ic { font-size: 19px; line-height: 21px; }
+  #mini { width: 100px; height: 100px; }
   .tb { width: 34px; height: 28px; font-size: 15px; } .res { min-width: 50px; } .card { padding: 10px 14px; } h1 { font-size: 24px; }
 }

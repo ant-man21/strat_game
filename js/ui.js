@@ -30,46 +30,59 @@ function issueCommand(wx, wy, hit) {
   const b = myBuilding();
   if (!us.length && b) { // rally point
     if (BT[b.type].trains) {
-      b.rally = [wx, wy]; b.rallyEnt = hit && (hit.k === 'r' || (hit.k === 'b' && hit.owner === 0)) ? hit.id : 0;
+      b.rally = [wx, wy]; b.rallyEnt = hit && (hit.k === 'r' || (hit.k === 'b' && hit.owner === 0) || (hit.k === 'u' && isAnimal(hit))) ? hit.id : 0; b.rallyJob = null;
       marker(wx, wy, '#ffd76a'); toast('Rally point set', 'info');
     }
     return;
   }
   if (!us.length) return;
+  const ws = us.filter(u => u.type === 'worker'), monks = us.filter(u => UT[u.type].cls === 'monk');
+  let rest = us.filter(u => u.type !== 'worker' && UT[u.type].cls !== 'monk');
+  const at = e => { const [cx, cy] = entCenter(e); return [cx, cy]; };
+  // animals: villagers hunt / butcher, soldiers attack (not sheep)
+  if (hit && hit.k === 'u' && isAnimal(hit)) {
+    const tame = UT[hit.type].herd;
+    for (const w of ws) cmdGather(w, hit);
+    if (tame) { if (!ws.length && rest.length) { hit.owner = 0; formationMove(rest, hit.x, hit.y); } else if (rest.length) formationMove(rest, wx, wy); }
+    else for (const u of rest) cmdAttack(u, hit);
+    if (monks.length) formationMove(monks, wx, wy);
+    marker(...at(hit), ws.length ? '#ffd76a' : '#ff4b3a'); return;
+  }
   if (hit && hit.owner !== undefined && hit.owner !== 0) {
-    let n = 0; for (const u of us) if (!(UT[u.type].onlyBuildings && hit.k !== 'b')) { cmdAttack(u, hit); n++; }
-    const [cx, cy] = entCenter(hit); marker(cx, cy, '#ff4b3a'); if (!n) toast('Rams can only attack buildings', 'warn'); return;
+    let n = 0; for (const u of [...rest, ...ws]) if (!(UT[u.type].onlyBuildings && hit.k !== 'b')) { cmdAttack(u, hit); n++; }
+    if (monks.length) formationMove(monks, wx, wy);
+    marker(...at(hit), '#ff4b3a'); if (!n && rest.length) toast('Siege engines like this only attack buildings', 'warn'); return;
   }
   if (hit && hit.k === 'r') {
-    const ws = us.filter(u => u.type === 'worker'), rest = us.filter(u => u.type !== 'worker');
-    for (const w of ws) cmdGather(w, hit);
-    if (ws.length) marker(tcx(hit.tx), tcx(hit.ty), '#ffd76a');
-    if (rest.length) formationMove(rest, wx, wy);
+    if (hit.kind === 'relic') {
+      if (monks.length) { cmdGather(monks[0], hit); formationMove(monks.slice(1), wx, wy); }
+      else toast('Only monks can carry relics', 'warn');
+      formationMove([...ws, ...rest], wx, wy);
+    } else {
+      for (const w of ws) cmdGather(w, hit);
+      formationMove([...rest, ...monks], wx, wy);
+    }
+    marker(tcx(hit.tx), tcx(hit.ty), '#ffd76a');
     return;
   }
+  if (hit && hit.k === 'u' && hit.owner === 0 && monks.length && hit.hp < maxHp(hit)) { for (const m of monks) cmdHeal(m, hit); formationMove([...ws, ...rest], wx, wy); marker(hit.x, hit.y, '#9fe8ff'); return; }
   if (hit && hit.k === 'b' && hit.owner === 0) {
-    const ws = us.filter(u => u.type === 'worker'), rest = us.filter(u => u.type !== 'worker');
     const [cx, cy] = entCenter(hit);
     if (ws.length) {
-      if (!hit.built || hit.hp < BT[hit.type].hp) for (const w of ws) cmdBuild(w, hit);
+      if (!hit.built || hit.hp < bMaxHp(hit)) for (const w of ws) cmdBuild(w, hit);
       else if (BT[hit.type].farm) { for (const w of ws) cmdGather(w, hit); }
       else if (BT[hit.type].drop) { for (const w of ws) { if (w.carry > 0 && BT[hit.type].drop.includes(w.carryType)) { w.state = 'gather'; w.sub = 'drop'; w.dropId = hit.id; pathToEnt(w, hit); if (!w.resKind) w.resKind = w.lastGather || 'tree'; } else formationMove([w], cx, cy); } }
       else formationMove(ws, cx, cy);
       marker(cx, cy, '#ffd76a');
     }
+    for (const m of monks) { if (m.relic && BT[hit.type].relics) cmdDeposit(m, hit); else rest.push(m); }
     if (rest.length) formationMove(rest, wx, wy);
     return;
   }
   formationMove(us, wx, wy, UI.amove);
   marker(wx, wy, UI.amove ? '#ff4b3a' : '#6dff8a');
 }
-function formationMove(us, wx, wy, amove = false) {
-  const n = us.length, cols = Math.ceil(Math.sqrt(n)), sp = 20;
-  us.forEach((u, i) => {
-    const cx = (i % cols) - (cols - 1) / 2, cy = Math.floor(i / cols) - (Math.ceil(n / cols) - 1) / 2;
-    cmdMove(u, wx + cx * sp, wy + cy * sp, amove);
-  });
-}
+function formationMove(us, wx, wy, amove = false) { formation(us, wx, wy, amove); }
 
 // ---------------------------------------------------------------- input
 const ptrs = new Map();
@@ -152,6 +165,11 @@ function tap(sx, sy, mouse) {
   const [wx, wy] = s2w(sx, sy);
   if (UI.place) {
     const s = BT[UI.place.type].size, tx = Math.floor(wx / TILE - s / 2 + 0.5), ty = Math.floor(wy / TILE - s / 2 + 0.5);
+    if (BT[UI.place.type].wall) { // walls: first tap = start, next taps = end, tap end again (or ✓) to build
+      if (!UI.place.start) { UI.place.start = [tx, ty]; UI.place.tx = tx; UI.place.ty = ty; $('#placehint').textContent = 'Now tap where the wall ends'; return; }
+      if (mouse || (UI.place.tx === tx && UI.place.ty === ty)) { confirmPlace(); return; }
+      UI.place.tx = tx; UI.place.ty = ty; $('#placehint').textContent = `${wallTiles().length} segments — tap ✓ or the same spot again`; return;
+    }
     if (mouse || (UI.place.tx === tx && UI.place.ty === ty)) { UI.place.tx = tx; UI.place.ty = ty; confirmPlace(); }
     else { UI.place.tx = tx; UI.place.ty = ty; }
     return;
@@ -164,8 +182,11 @@ function tap(sx, sy, mouse) {
   }
   const us = myUnits();
   if (hit && hit.owner === 0) {
-    const wantsWork = us.some(u => u.type === 'worker') && hit.k === 'b' && (!hit.built || BT[hit.type].farm || hit.hp < BT[hit.type].hp) && !UI.selSet.has(hit.id);
-    if (wantsWork) { issueCommand(wx, wy, hit); return; }
+    const wantsWork = us.some(u => u.type === 'worker') && hit.k === 'b' && (!hit.built || BT[hit.type].farm || hit.hp < bMaxHp(hit)) && !UI.selSet.has(hit.id);
+    const relicDrop = us.some(u => u.relic) && hit.k === 'b' && BT[hit.type].relics;
+    const sheep = hit.k === 'u' && isAnimal(hit) && us.some(u => u.type === 'worker');
+    const heal = hit.k === 'u' && us.length && us.every(u => UT[u.type].cls === 'monk') && !UI.selSet.has(hit.id) && hit.hp < maxHp(hit);
+    if (wantsWork || relicDrop || sheep || heal) { issueCommand(wx, wy, hit); return; }
     selectHit(hit); return;
   }
   if (us.length) { issueCommand(wx, wy, hit); return; }
@@ -189,11 +210,36 @@ function beginPlace(type) {
   if (!canAfford(p, B.cost)) return toast('Not enough ' + RES.find(r => (p.res[r] || 0) < (B.cost[r] || 0)), 'warn');
   const [cx, cy] = s2w(R.w / 2, R.h / 2 - 30);
   UI.place = { type, tx: Math.floor(cx / TILE - B.size / 2 + 0.5), ty: Math.floor(cy / TILE - B.size / 2 + 0.5) };
+  if (B.wall) { UI.place.tx = undefined; }
   $('#placebar').hidden = false;
-  $('#placehint').textContent = `Placing ${B.name}: tap a spot, then ✓ (or tap the same spot again)`;
+  $('#placehint').textContent = B.wall ? `${B.name}: tap where the wall starts` : `Placing ${B.name}: tap a spot, then ✓ (or tap the same spot again)`;
+}
+// tiles of a wall line from place.start to (tx,ty): straight / diagonal staircase
+function wallTiles() {
+  const P = UI.place; if (!P || !P.start || P.tx === undefined) return [];
+  let [x, y] = P.start; const out = [[x, y]];
+  while ((x !== P.tx || y !== P.ty) && out.length < 40) {
+    const dx = Math.sign(P.tx - x), dy = Math.sign(P.ty - y);
+    if (dx && dy) { if (Math.abs(P.tx - x) >= Math.abs(P.ty - y)) x += dx; else y += dy; } else { x += dx; y += dy; }
+    out.push([x, y]);
+  }
+  return out;
 }
 function confirmPlace() {
   if (!UI.place) return;
+  if (BT[UI.place.type].wall) {
+    const tiles = wallTiles(); if (!tiles.length) { toast('Tap where the wall starts', 'warn'); return; }
+    const ws = myUnits().filter(u => u.type === 'worker'); let n = 0, first = null;
+    for (const [x, y] of tiles) {
+      if (!canPlace(0, UI.place.type, x, y)) continue;
+      const b = startBuild(0, UI.place.type, x, y, n ? [] : ws); if (!b) break;
+      if (!first) first = b; n++;
+    }
+    if (!n) { toast('Can\'t build there', 'warn'); return; }
+    if (n < tiles.length) toast(`Built ${n} of ${tiles.length} segments`, 'warn');
+    marker(tcx(tiles[0][0]), tcx(tiles[0][1]), '#ffd76a');
+    UI.place = { type: UI.place.type }; $('#placehint').textContent = 'Tap where the next wall starts'; return;
+  }
   const ws = myUnits().filter(u => u.type === 'worker');
   if (!canPlace(0, UI.place.type, UI.place.tx, UI.place.ty)) { toast('Can\'t build there', 'warn'); return; }
   const b = startBuild(0, UI.place.type, UI.place.tx, UI.place.ty, ws);
@@ -203,11 +249,11 @@ function confirmPlace() {
   if ((type === 'house' || type === 'farm') && canAfford(plr(0), BT[type].cost)) { UI.place = { type, tx: UI.place.tx, ty: UI.place.ty }; } // keep placing houses/farms
   else cancelPlace();
 }
-function cancelPlace() { UI.place = null; $('#placebar').hidden = true; }
+function cancelPlace() { UI.place = null; $('#placebar').hidden = true; updatePanel(true); }
 
 // ---------------------------------------------------------------- panel
 function costHtml(c) { return Object.entries(c).map(([r, v]) => `<i class="${canAfford(plr(0), { [r]: v }) ? '' : 'no'}">${RES_ICON[r]}${v}</i>`).join(''); }
-function btn(act, icon, label, cost, dis, extra = '') { return `<button class="cmd ${dis ? 'dis' : ''} ${extra}" data-act="${act}" data-tip="${label.replace(/"/g, '&quot;')}"><span class="ic">${icon}</span><span class="cost">${cost ? costHtml(cost) : ''}</span></button>`; }
+function btn(act, icon, label, cost, dis, extra = '', lv = '') { return `<button class="cmd ${dis ? 'dis' : ''} ${extra}" data-act="${act}" data-tip="${label.replace(/"/g, '&quot;')}">${lv ? `<span class="lv">${lv}</span>` : ''}<span class="ic">${icon}</span><span class="cost">${cost ? costHtml(cost) : ''}</span></button>`; }
 function updatePanel(force) {
   if (!G) return;
   const p = plr(0);
@@ -221,24 +267,49 @@ function updatePanel(force) {
   // commands
   let cmds = '';
   const us = myUnits(), b = myBuilding();
+  const sec = t => `<div class="sec">${t}</div>`;
   if (us.length) {
-    if (us.some(u => u.type === 'worker')) for (const t of BUILD_MENU) { const why = buildingAvailable(p, t); if (why && BT[t].era > p.era + 1) continue; cmds += btn('build:' + t, BT[t].icon, `${BT[t].name} — ${why || BT[t].desc}`, BT[t].cost, why || !canAfford(p, BT[t].cost)); }
-    if (us.some(u => u.type !== 'worker')) cmds += btn('amove', '⚔️', 'Attack-move: tap a spot; units fight anything on the way', null, false, UI.amove ? 'on' : '');
+    if (us.some(u => u.type === 'worker')) {
+      const eco = ['house', 'mill', 'camp', 'farm', 'market', 'townhall'], mil = ['barracks', 'range', 'stable', 'forge', 'monastery', 'university', 'workshop', 'keep'], def = ['palisade', 'wall', 'gate', 'tower'];
+      const bb = t => { const why = buildingAvailable(p, t); if (why && BT[t].era > p.era + 1) return ''; return btn('build:' + t, BT[t].icon, `${BT[t].name} — ${why || BT[t].desc}`, BT[t].cost, why || !canAfford(p, BT[t].cost)); };
+      let x;
+      if ((x = eco.map(bb).join(''))) cmds += sec('Economy') + x;
+      if ((x = mil.map(bb).join(''))) cmds += sec('Military') + x;
+      if ((x = def.map(bb).join(''))) cmds += sec('Defense') + x;
+      cmds += sec('Orders');
+    }
+    if (us.some(u => isMil(UT[u.type].cls))) cmds += btn('amove', '⚔️', 'Attack-move: tap a spot; units fight anything on the way', null, false, UI.amove ? 'on' : '');
+    if (us.some(u => u.relic)) cmds += btn('relic', '⛪', 'Take the relic to the nearest Monastery', null, false);
     cmds += btn('stop', '✋', 'Stop', null, false);
     cmds += btn('desel', '✖️', 'Deselect', null, false);
   } else if (b && b.built) {
     const B = BT[b.type];
-    for (let t of (B.trains || [])) {
-      if (t === '@unique') t = uniqueOf(p);
-      const why = unitAvailable(p, t); if (why === 'Other civ') continue;
-      cmds += btn('train:' + t, UT[t].icon, `${UT[t].name} — ${why || UT[t].desc}`, UT[t].cost, why || !canAfford(p, UT[t].cost));
+    if (B.trains) {
+      cmds += sec('Train');
+      for (const base of B.trains) {
+        const t = curType(p, base);
+        const why = unitAvailable(p, t); if (why === 'Other civ') continue;
+        cmds += btn('train:' + t, UT[t].icon, `${UT[t].name} — ${why || UT[t].desc}`, UT[t].cost, why || !canAfford(p, UT[t].cost), '', UT[t].tier ? '★'.repeat(UT[t].tier) : '');
+      }
     }
+    let tc = '';
     for (const t of (B.techs || [])) {
-      const why = techAvailable(p, t); if (why === 'Done' || why === 'Researched') continue;
+      const why = techAvailable(p, t); if (why === 'Done' || why === 'Researched' || why === 'Other civ') continue;
       if (TECH[t].maxEra && p.era < TECH[t].era) continue;
-      cmds += btn('tech:' + t, TECH[t].icon, `${TECH[t].name} — ${why || TECH[t].desc}`, TECH[t].cost, why || !canAfford(p, TECH[t].cost));
+      if (TECH[t].era > p.era + 1) continue;
+      tc += btn('tech:' + t, TECH[t].icon, `${TECH[t].name} — ${why || TECH[t].desc}`, TECH[t].cost, why || !canAfford(p, TECH[t].cost), TECH[t].upg ? 'upg' : '');
+    }
+    if (tc) cmds += sec('Research') + tc;
+    if (B.market) {
+      cmds += sec('Trade (100 at a time)');
+      for (const r of ['food', 'wood', 'stone']) {
+        const pr = Math.round(G.market[r]);
+        cmds += btn('buy:' + r, RES_ICON[r] + '⬆', `Buy 100 ${r} for ${pr} gold`, { gold: pr }, p.res.gold < pr);
+        cmds += btn('sell:' + r, RES_ICON[r] + '⬇', `Sell 100 ${r} for ${Math.floor(pr * (1 - p.up.fee))} gold`, { [r]: 100 }, p.res[r] < 100);
+      }
     }
     if (B.trains) cmds += `<span class="hint">Tap map to set rally point</span>`;
+    cmds += sec('');
     cmds += btn('delete', '🗑️', 'Demolish this building', null, false, 'danger');
     cmds += btn('desel', '✖️', 'Deselect', null, false);
   } else if (b) {
@@ -246,36 +317,44 @@ function updatePanel(force) {
     cmds += btn('desel', '✖️', 'Deselect', null, false);
   } else if (UI.sel.length) cmds += btn('desel', '✖️', 'Deselect', null, false);
   if (force || cmds !== UI.cmdHtml) { $('#cmds').innerHTML = cmds; UI.cmdHtml = cmds; }
+  const open = UI.sel.length > 0 || !!UI.place;
+  const side = $('#side');
+  if (side.classList.contains('empty') === open) { side.classList.toggle('empty', !open); document.body.classList.toggle('selp', open); }
   // info
   let info = '';
   if (UI.sel.length === 1) {
     const e = UI.sel[0];
     if (e.k === 'u') {
       const T = UT[e.type], st = attackStats(e), [a, pa] = armorOf(e);
-      info = `<div class="ttl">${T.icon} ${T.name}${e.owner !== 0 ? ' <small>(enemy)</small>' : ''}</div>
+      const own = e.owner === 0 ? '' : e.owner === GAIA ? ' <small class="g">(wild)</small>' : ' <small>(enemy)</small>';
+      info = `<div class="ttl">${T.icon} ${T.name}${own}</div>
         <div class="bar"><b style="width:${100 * e.hp / maxHp(e)}%"></b><span>${Math.ceil(e.hp)}/${maxHp(e)}</span></div>
-        <div class="stats">⚔️${st.atk} 🛡️${a}/${pa}${T.proj ? ' 🎯' + uRange(e).toFixed(0) : ''}${e.carry > 0.5 ? ` · ${RES_ICON[e.carryType]}${Math.floor(e.carry)}` : ''}</div>
-        <div class="sub">${stateText(e)}</div>`;
+        <div class="stats">${T.cls === 'monk' ? '✚' + T.heal : '⚔️' + st.atk} 🛡️${a}/${pa}${T.proj ? ' 🎯' + uRange(e).toFixed(0) : ''}${e.carry > 0.5 ? ` · ${RES_ICON[e.carryType]}${Math.floor(e.carry)}` : ''}${e.relic ? ' · ✨relic' : ''}</div>
+        <div class="sub">${T.cls === 'animal' ? T.desc : stateText(e)}</div>`;
     } else if (e.k === 'b') {
-      const B = BT[e.type];
+      const B = BT[e.type], mh = bMaxHp(e);
       info = `<div class="ttl">${B.icon} ${B.name}${e.owner !== 0 ? ' <small>(enemy)</small>' : ''}</div>
-        <div class="bar"><b style="width:${100 * e.hp / B.hp}%"></b><span>${Math.ceil(e.hp)}/${B.hp}</span></div>`;
+        <div class="bar"><b style="width:${100 * e.hp / mh}%"></b><span>${Math.ceil(e.hp)}/${mh}</span></div>`;
       if (!e.built) info += `<div class="sub">Under construction ${Math.floor(e.prog * 100)}%</div>`;
       else if (B.farm) info += `<div class="sub">${RES_ICON.food} ${Math.floor(e.amt)} food left</div>`;
       else if (e.owner === 0 && e.queue.length) {
         info += `<div class="queue">` + e.queue.map((q, i) => `<button class="q" data-act="cancel:${i}" data-tip="Tap to cancel">${(UT[q.what] || TECH[q.what]).icon}${i === 0 ? `<b style="width:${100 * e.qt / q.time}%"></b>` : ''}</button>`).join('') + `</div>`;
         if (e.housed) info += `<div class="sub warn">Need more houses!</div>`;
       } else info += `<div class="sub">${B.desc}</div>`;
+      if (B.relics && e.built) info += `<div class="sub">✨ Relics: ${e.relics || 0}${e.relics ? ` (+${(e.relics * RELIC_GOLD).toFixed(1)} gold/s)` : ''}</div>`;
     } else if (e.k === 'r') {
-      const name = { tree: 'Tree', berry: 'Berry Bush', gold: 'Gold Mine', stone: 'Stone Quarry' }[e.kind];
-      info = `<div class="ttl">${RES_ICON[RES_KIND_TYPE[e.kind]]} ${name}</div><div class="sub">${Math.floor(e.amt)} ${RES_KIND_TYPE[e.kind]} left</div>`;
+      if (e.kind === 'relic') info = `<div class="ttl">✨ Relic</div><div class="sub">A holy relic. Send a monk to carry it to your Monastery for gold.</div>`;
+      else {
+        const name = { tree: 'Tree', berry: 'Berry Bush', gold: 'Gold Mine', stone: 'Stone Quarry', carcass: 'Carcass' }[e.kind];
+        info = `<div class="ttl">${RES_ICON[RES_KIND_TYPE[e.kind]]} ${name}</div><div class="sub">${Math.floor(e.amt)} ${RES_KIND_TYPE[e.kind]} left</div>`;
+      }
     }
   } else if (UI.sel.length > 1) {
     const counts = {};
     for (const e of UI.sel) counts[e.type] = (counts[e.type] || 0) + 1;
     info = `<div class="ttl">${UI.sel.length} selected</div><div class="multi">` + Object.entries(counts).map(([t, n]) => `<button class="q" data-act="only:${t}" data-tip="Select only ${UT[t].name}s">${UT[t].icon}<small>${n}</small></button>`).join('') + '</div>';
-  } else {
-    info = `<div class="ttl">${CIVS[p.civ].name}</div><div class="sub">${ERA_NAMES[p.era]} · ${idle ? idle + ' idle villager' + (idle > 1 ? 's' : '') : 'all villagers busy'}</div><div class="sub dim">Tap a unit to select · drag to pan · pinch to zoom · hold &amp; drag to box-select</div>`;
+  } else if (UI.place) {
+    info = `<div class="ttl">${BT[UI.place.type].icon} ${BT[UI.place.type].name}</div><div class="sub">${BT[UI.place.type].desc}</div>`;
   }
   if (info !== UI.infoHtml) { $('#info').innerHTML = info; UI.infoHtml = info; }
 }
@@ -284,6 +363,9 @@ function stateText(u) {
   switch (u.state) {
     case 'gather': return u.sub === 'drop' ? 'Delivering ' + u.carryType : 'Gathering ' + RES_KIND_TYPE[u.resKind];
     case 'build': return 'Building';
+    case 'hunt': return 'Hunting';
+    case 'heal': return 'Healing';
+    case 'relic': return u.relic ? 'Carrying a relic' : 'Fetching a relic';
     case 'attack': return 'Attacking';
     case 'move': return u.amove ? 'Attack-moving' : 'Moving';
     default: return 'Idle';
@@ -300,6 +382,8 @@ function onCmd(e) {
     case 'build': beginPlace(arg); break;
     case 'train': case 'tech': { const err = queueTrain(b, arg); if (err) toast(err, 'warn'); else if (navigator.vibrate) navigator.vibrate(8); break; }
     case 'cancel': cancelQueue(b, +arg); break;
+    case 'buy': case 'sell': { const err = marketTrade(p, arg, act === 'buy'); if (err) toast(err, 'warn'); break; }
+    case 'relic': for (const u of myUnits()) if (u.relic) updRelicCmd(u); break;
     case 'stop': for (const u of myUnits()) cmdStop(u); break;
     case 'amove': UI.amove = !UI.amove; break;
     case 'desel': setSel([]); break;
@@ -335,7 +419,7 @@ function idleWorker() {
   const u = idle[UI.idleIdx++ % idle.length]; setSel([u]); centerOn(u.x, u.y);
 }
 function selectArmy() {
-  const a = G.units.filter(u => u.owner === 0 && u.type !== 'worker');
+  const a = G.units.filter(u => u.owner === 0 && (isMil(UT[u.type].cls) || UT[u.type].cls === 'monk'));
   if (!a.length) return toast('No military units', 'info');
   setSel(a);
 }
