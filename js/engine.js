@@ -179,6 +179,7 @@ function removeEnt(e) {
     G.units.splice(G.units.indexOf(e), 1);
     if (e.relic) { e.relic = false; dropResource('relic', e.x, e.y); }
   } else if (e.k === 'b') {
+    if (GARRISON[e.type]) ungarrison(e, false);
     freeTiles(e); G.buildings.splice(G.buildings.indexOf(e), 1);
     if (G.ready) G.fx.push({ t: 'rubble', x: (e.tx + e.size / 2) * TILE, y: (e.ty + e.size / 2) * TILE, s: e.size, life: 8, burst: 1 });
     for (let i = 0; i < (e.relics || 0); i++) dropResource('relic', (e.tx + e.size / 2) * TILE, (e.ty + e.size + 0.5) * TILE);
@@ -515,7 +516,7 @@ function cmdGather(u, r) {
   if (r.k === 'u') { // hunting
     if (!isAnimal(r) || r.type === 'wolf') return cmdAttack(u, r);
     if (r.owner === GAIA && UT[r.type].herd) r.owner = u.owner;
-    clearOrders(u); u.state = 'hunt'; u.tgt = r.id; u.path = null; return;
+    clearOrders(u); u.state = 'hunt'; u.tgt = r.id; u.path = null; u.job = { kind: 'carcass', tgt: r.id }; return;
   }
   if (r.k === 'r' && r.kind === 'relic') return;
   const kind = r.k === 'r' ? r.kind : 'farm';
@@ -525,8 +526,59 @@ function cmdGather(u, r) {
     r.farmer = u.id;
   }
   clearOrders(u); u.state = 'gather'; u.resKind = kind; u.tgt = r.id; u.sub = 'go'; pathToEnt(u, r);
+  u.job = { kind, tgt: r.id };
 }
-function cmdBuild(u, b) { if (u.type !== 'worker') return; clearOrders(u); u.state = 'build'; u.tgt = b.id; pathToEnt(u, b); }
+function cmdBuild(u, b) { if (u.type !== 'worker') return; clearOrders(u); u.state = 'build'; u.tgt = b.id; pathToEnt(u, b); if (!b.built) u.job = { kind: 'build', tgt: b.id }; }
+// ---- garrison / town bell
+const GARRISON = { townhall: 15, tower: 5, keep: 20 };
+function garrisonCount(b) { let n = 0; for (const u of G.units) if (u.inside === b.id) n++; return n; }
+function cmdGarrison(u, b) { if (!GARRISON[b.type] || !b.built || b.owner !== u.owner) return; clearOrders(u); u.state = 'garrison'; u.tgt = b.id; pathToEnt(u, b); }
+function ungarrison(b, work = true) {
+  for (const u of G.units) {
+    if (u.inside !== b.id) continue;
+    u.inside = 0; u.state = 'idle';
+    let best = null, bd = 1e9;
+    for (let y = b.ty - 1; y <= b.ty + b.size; y++) for (let x = b.tx - 1; x <= b.tx + b.size; x++) {
+      if (!inMap(x, y) || blocked[idx(x, y)]) continue;
+      const d = (x - b.tx - b.size) ** 2 + (y - b.ty - b.size) ** 2 + Math.random() * 6; if (d < bd) { bd = d; best = [x, y]; }
+    }
+    if (!best) best = nearestFree(b.tx, b.ty) || [b.tx, b.ty];
+    u.x = tcx(best[0]) + (Math.random() - 0.5) * 10; u.y = tcx(best[1]) + (Math.random() - 0.5) * 10;
+    if (work) backToWork(u);
+  }
+}
+// villagers of `owner` run to the nearest shelter
+function ringBell(owner) {
+  G.bell = G.bell || {}; G.bell[owner] = G.time;
+  const shelters = G.buildings.filter(b => b.owner === owner && b.built && GARRISON[b.type]);
+  const room = new Map(shelters.map(b => [b.id, GARRISON[b.type] - garrisonCount(b)]));
+  for (const u of G.units) {
+    if (u.owner !== owner || u.type !== 'worker' || u.inside) continue;
+    let best = null, bd = 1e18;
+    for (const b of shelters) { if (room.get(b.id) <= 0) continue; const d = edgeDist(u, b); if (d < bd) { bd = d; best = b; } }
+    if (!best) continue;
+    room.set(best.id, room.get(best.id) - 1); cmdGarrison(u, best);
+  }
+}
+function allClear(owner) {
+  if (G.bell) delete G.bell[owner];
+  for (const b of G.buildings) if (b.owner === owner && GARRISON[b.type]) ungarrison(b, true);
+  for (const u of G.units) if (u.owner === owner && u.state === 'garrison') backToWork(u);
+}
+// resume the last job (or the nearest work of the same kind)
+function backToWork(u) {
+  if (u.type !== 'worker') return false;
+  const j = u.job;
+  if (j) {
+    const t = ent(j.tgt);
+    if (j.kind === 'build') { if (t && t.k === 'b' && !t.built && t.owner === u.owner) { cmdBuild(u, t); return true; } }
+    else if (t && (t.k === 'r' ? t.amt > 0 : t.k === 'u' ? true : t.owner === u.owner)) { cmdGather(u, t); return true; }
+    else { const r = findRes(u, j.kind, 20); if (r) { cmdGather(u, r); return true; } }
+  }
+  const kind = u.lastGather || (j && j.kind !== 'build' ? j.kind : null);
+  if (kind) { const r = findRes(u, kind, 30); if (r) { cmdGather(u, r); return true; } return autoJob(u, RES_KIND_TYPE[kind]); }
+  cmdStop(u); return false;
+}
 function cmdHeal(u, t) { if (UT[u.type].cls !== 'monk') return; clearOrders(u); u.state = 'heal'; u.tgt = t.id; u.path = null; }
 function cmdDeposit(u, b) { clearOrders(u); u.state = 'relic'; u.sub = 'store'; u.tgt = b.id; pathToEnt(u, b); }
 function cmdDrop(u) {
@@ -550,7 +602,7 @@ function findRes(u, kind, maxTiles, exclude) {
   if (kind === 'farm') {
     for (const b of G.buildings) {
       if (b === exclude || b.owner !== u.owner || !BT[b.type].farm || !b.built) continue;
-      const f = b.farmer && ent(b.farmer); if (f && f !== u && f.tgt === b.id && f.state === 'gather') continue;
+      const f = b.farmer && ent(b.farmer); if (f && f.id !== u.id && f.tgt === b.id && f.state === 'gather') continue;
       const [cx, cy] = entCenter(b), d = (cx - u.x) ** 2 + (cy - u.y) ** 2; if (d < bd) { bd = d; best = b; }
     }
     return best;
@@ -558,6 +610,7 @@ function findRes(u, kind, maxTiles, exclude) {
   if (kind === 'hunt') {
     for (const a of G.units) {
       if (a === exclude || !isAnimal(a) || a.type === 'wolf' || (a.owner !== GAIA && a.owner !== u.owner)) continue;
+      if (a.type === 'boar' && u.noBoar) continue;
       if (a.type === 'boar' && u.owner !== 0 && G.units.filter(w => w.owner === u.owner && w.state === 'hunt' && w.tgt === a.id).length >= 3) continue;
       const d = (a.x - u.x) ** 2 + (a.y - u.y) ** 2; if (d < bd) { bd = d; best = a; }
     }
@@ -678,7 +731,7 @@ function visibleTo(owner, e) {
 }
 // is o a valid auto-target for u?
 function hostileTo(u, o) {
-  if (o.owner === u.owner) return false;
+  if (o.owner === u.owner || o.inside) return false;
   if (isAnimal(o)) return UT[o.type].hostile && !isAnimal(u);
   if (u.owner === GAIA) return true; // wolves/boar vs anyone
   return o.owner !== GAIA;
@@ -705,6 +758,7 @@ function findEnemy(u, radiusTiles, includeBld) {
 // ---------------------------------------------------------------- unit update
 function updUnit(u, dt) {
   const T = UT[u.type];
+  if (u.inside) { if (u.hp < maxHp(u)) u.hp = Math.min(maxHp(u), u.hp + dt * 0.5); if (!entById.has(u.inside)) { u.inside = 0; u.state = 'idle'; } return; }
   if (u.cd > 0) u.cd -= dt;
   if (u.atkAnim > 0) u.atkAnim -= dt;
   if (u.hit > 0) u.hit -= dt;
@@ -768,6 +822,17 @@ function updUnit(u, dt) {
       break;
     }
     case 'relic': updRelic(u, dt); break;
+    case 'garrison': {
+      const b = ent(u.tgt);
+      if (!b || b.owner !== u.owner || !b.built) { cmdStop(u); break; }
+      if (inReach(u, b, 0.3)) {
+        if (garrisonCount(b) >= GARRISON[b.type]) { cmdStop(u); break; }
+        if (u.carry > 0 && BT[b.type].drop && BT[b.type].drop.includes(u.carryType)) { plr(u.owner).res[u.carryType] += u.carry; u.carry = 0; }
+        u.inside = b.id; u.state = 'inside'; u.path = null; const [cx, cy] = entCenter(b); u.x = cx; u.y = cy;
+      } else if (stepPath(u, dt)) { if ((u.retry = (u.retry || 0) + 1) > 4) cmdStop(u); else pathToEnt(u, b); }
+      break;
+    }
+    case 'inside': { const b = ent(u.inside); if (!b) { u.inside = 0; u.state = 'idle'; } else { const [cx, cy] = entCenter(b); u.x = cx; u.y = cy; } break; }
   }
   // stuck detection: wanting to move but not making progress
   if (u.path && u.pi < u.path.length) {
@@ -910,7 +975,7 @@ function updRelic(u, dt) {
 function findWounded(u) {
   const R = UT[u.type].los * TILE; let best = null, bf = 0.98;
   for (const o of G.units) {
-    if (o.owner !== u.owner || o === u || isAnimal(o) || UT[o.type].cls === 'siege') continue;
+    if (o.owner !== u.owner || o === u || o.inside || isAnimal(o) || UT[o.type].cls === 'siege') continue;
     if ((o.x - u.x) ** 2 + (o.y - u.y) ** 2 > R * R) continue;
     const f = o.hp / maxHp(o); if (f < bf) { bf = f; best = o; }
   }
@@ -968,7 +1033,11 @@ function updBuilding(b, dt) {
       const R = bldRange(b) * TILE + b.size * TILE / 2;
       let best = null, bd = R * R;
       for (const o of G.units) { if (!hostileTo(b, o)) continue; const d = (o.x - cx) ** 2 + (o.y - cy) ** 2; if (d < bd) { bd = d; best = o; } }
-      if (best) { b.cd = B.acd; fire(b, best, cx, cy - b.size * TILE * 0.4); }
+      if (best) {
+        b.cd = B.acd; fire(b, best, cx, cy - b.size * TILE * 0.4);
+        const extra = Math.floor(garrisonCount(b) / 3); // every 3 sheltered villagers add an arrow
+        for (let i = 0; i < extra; i++) { let tgt = best; if (i % 2) for (const o of G.units) if (hostileTo(b, o) && o !== best && (o.x - cx) ** 2 + (o.y - cy) ** 2 < R * R) { tgt = o; break; } fire(b, tgt, cx + (Math.random() - 0.5) * 20, cy - b.size * TILE * 0.4); }
+      }
     }
   }
 }
@@ -994,12 +1063,14 @@ function spawnFrom(b, type) {
   if (b.owner === 0 && G.ready) emit('msg', `${UT[type].name} ready`, 'unit');
 }
 // send a villager to the nearest source of a resource type
-function autoJob(u, res) {
+function autoJob(u, res, near) {
   const kinds = { food: ['carcass', 'hunt', 'berry', 'farm'], wood: ['tree'], gold: ['gold'], stone: ['stone'] }[res];
+  const from = near ? { x: near[0], y: near[1], owner: u.owner, type: 'worker', id: u.id, noBoar: true } : Object.assign(Object.create(u), { noBoar: true });
   let best = null, bd = 1e18;
   for (const k of kinds) {
-    const r = findRes(u, k, 60); if (!r) continue;
-    const [cx, cy] = entCenter(r); let d = dist(cx, cy, u.x, u.y);
+    const r = findRes(from, k, 60); if (!r) continue;
+    const [cx, cy] = entCenter(r); let d = dist(cx, cy, from.x, from.y);
+    if (k === 'hunt') d *= 1.4;
     if (k === 'farm') d *= 0.6; // prefer an idle farm
     if (d < bd) { bd = d; best = r; }
   }
@@ -1011,8 +1082,9 @@ function autoJob(u, res) {
 function anchored(u) { return u.working > 0 || ((u.state === 'attack' || u.state === 'heal' || u.state === 'build' || u.state === 'gather' || u.state === 'hunt') && !u.path); }
 function separate() {
   const buckets = new Map();
-  for (const u of G.units) { const k = (Math.floor(u.x / TILE)) + (Math.floor(u.y / TILE)) * MAP_W; let a = buckets.get(k); if (!a) buckets.set(k, a = []); a.push(u); }
+  for (const u of G.units) { if (u.inside) continue; const k = (Math.floor(u.x / TILE)) + (Math.floor(u.y / TILE)) * MAP_W; let a = buckets.get(k); if (!a) buckets.set(k, a = []); a.push(u); }
   for (const u of G.units) {
+    if (u.inside) continue;
     const tx = Math.floor(u.x / TILE), ty = Math.floor(u.y / TILE), ru = UT[u.type].r;
     const au = anchored(u);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -1106,7 +1178,7 @@ function impact(pr, t) {
   if (pr.splash) {
     G.fx.push({ t: 'boom', x: pr.tx, y: pr.ty, life: 0.6, r: pr.splash });
     for (const o of G.units) {
-      if (o.owner === pr.owner || (isAnimal(o) && !UT[o.type].hostile)) continue;
+      if (o.owner === pr.owner || o.inside || (isAnimal(o) && !UT[o.type].hostile)) continue;
       const d = Math.hypot(o.x - pr.tx, o.y - pr.ty); if (d > pr.splash + UT[o.type].r) continue;
       hurt(o, calcDamage(st, o) * (d < pr.splash * 0.5 ? 1 : 0.6), src.k ? src : null);
     }

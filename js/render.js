@@ -60,11 +60,11 @@ function centerOn(x, y) {
 function miniToWorld(fx, fy) { const u = fx * 2 - 1, v = fy * 2; return [MAP_W * TILE * (u + v) / 2, MAP_H * TILE * (v - u) / 2]; }
 
 // ---------------------------------------------------------------- picking (screen space, matches the art)
-function pickScreen(sx, sy, tol = 12) {
+function pickScreen(sx, sy, tol = 12, noUnits = false) {
   const z = R.cam.z, S = UNIT_SCALE * z;
   let best = null, bd = 1e9;
-  for (const u of G.units) {
-    if (u.owner !== 0 && !vis[idx(Math.floor(u.x / TILE), Math.floor(u.y / TILE))]) continue;
+  if (!noUnits) for (const u of G.units) {
+    if (u.inside || (u.owner !== 0 && !vis[idx(Math.floor(u.x / TILE), Math.floor(u.y / TILE))])) continue;
     const [px, py] = w2s(u.x, u.y), T = UT[u.type];
     const tall = unitTall(u) * S, hw = T.r * 1.3 * S + tol;
     if (sx < px - hw || sx > px + hw || sy < py - tall - tol || sy > py + 6 * S + tol) continue;
@@ -301,7 +301,7 @@ function render(now) {
   const list = [];
   for (const r of G.resources) { const x = tcx(r.tx), y = tcx(r.ty); if (G.explored[idx(r.tx, r.ty)] && onScreen(x, y)) list.push([x + y, 0, r]); }
   for (const b of G.buildings) { if (BT[b.type].farm) continue; const s = b.size, x = (b.tx + s / 2) * TILE, y = (b.ty + s / 2) * TILE; if ((b.owner === 0 || G.explored[idx(b.tx, b.ty)]) && onScreen(x, y, 220, 320, 120)) list.push([x + y, 1, b]); }
-  for (const u of G.units) if ((u.owner === 0 || vis[idx(Math.floor(u.x / TILE), Math.floor(u.y / TILE))]) && onScreen(u.x, u.y)) list.push([u.x + u.y, 2, u]);
+  for (const u of G.units) if (!u.inside && (u.owner === 0 || vis[idx(Math.floor(u.x / TILE), Math.floor(u.y / TILE))]) && onScreen(u.x, u.y)) list.push([u.x + u.y, 2, u]);
   if (UI.place && UI.place.tx !== undefined) { const s = BT[UI.place.type].size; if (!BT[UI.place.type].wall) list.push([(UI.place.tx + UI.place.ty + s) * TILE, 3, null]); }
   for (const pt of R.parts) list.push([pt.x + pt.y + 2, 4, pt]);
   list.sort((a, b) => a[0] - b[0]);
@@ -617,8 +617,10 @@ function drawBuilding(g, b, t, up, selected) {
     g.fillStyle = 'rgba(255,230,120,.9)'; g.beginPath(); g.moveTo(fx - 3, fy); g.quadraticCurveTo(fx, fy - 10 - fl, fx + 3, fy); g.fill();
     g.fillStyle = 'rgba(70,70,70,.35)'; g.beginPath(); g.arc(fx + 3, fy - 26 - (t * 22 + i * 9) % 22, 7, 0, 7); g.fill();
   }
-  const [, topY] = K.P(0, 0, H + 8);
+  const [, topY] = K.P(s / 2, s / 2, H * 0.9 + 4);
   if (selected || b.hp < MH * 0.999 || !b.built) hpBar(g, 0, topY - 4, Math.max(40, s * 24), b.hp / MH);
+  if (GARRISON[b.type] && b.owner === 0) { const n = garrisonCount(b); if (n) { g.fillStyle = 'rgba(0,0,0,.7)'; g.beginPath(); const [, by] = K.P(s / 2, s / 2, H * 0.45); g.roundRect(-18, by - 9, 36, 17, 8); g.fill(); g.fillStyle = '#ffd76a'; g.font = 'bold 12px sans-serif'; g.textAlign = 'center'; g.fillText('🏠' + n, 0, by + 4); } }
+  if (b.type === 'townhall' && G.bell && G.bell[b.owner] !== undefined && G.time - G.bell[b.owner] < 4) { g.strokeStyle = `rgba(255,215,106,${1 - ((t * 1.5) % 1)})`; g.lineWidth = 2; g.beginPath(); g.arc(0, topY + 10, 10 + ((t * 1.5) % 1) * 40, 0, 7); g.stroke(); }
   if (b.relics) for (let i = 0; i < b.relics; i++) { const [rx, ry] = K.P(s + 0.1, 0.4 + i * 0.4, 0); drawRelic(g, rx, ry, 0.7); }
   if (!b.built) { g.fillStyle = '#ffd76a'; g.fillRect(-s * 12, topY + 2, s * 24 * b.prog, 3); }
   if (b.built && b.queue && b.queue.length && b.owner === 0) { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(-s * 12 - 1, topY + 1, s * 24 + 2, 5); g.fillStyle = '#ffd76a'; g.fillRect(-s * 12, topY + 2, s * 24 * (b.qt / b.queue[0].time), 3); }
@@ -734,7 +736,7 @@ function renderMini(mc) {
   g.drawImage(R.miniBase, 0, 0);
   for (const r of G.resources) if (G.explored[idx(r.tx, r.ty)]) { if (r.kind === 'relic') { g.fillStyle = '#fff2a0'; g.fillRect(r.tx - 0.5, r.ty - 0.5, 2, 2); continue; } g.fillStyle = r.kind === 'tree' ? '#1f4a1c' : r.kind === 'gold' ? '#f2c84b' : r.kind === 'stone' ? '#ddd' : '#d24b5a'; g.fillRect(r.tx, r.ty, 1, 1); }
   for (const b of G.buildings) if (b.owner === 0 || G.explored[idx(b.tx, b.ty)]) { g.fillStyle = G.players[b.owner].color; g.fillRect(b.tx, b.ty, b.size, b.size); }
-  for (const u of G.units) { const tx = Math.floor(u.x / TILE), ty = Math.floor(u.y / TILE); if (u.owner === 0 || vis[idx(tx, ty)]) { g.fillStyle = isAnimal(u) && u.owner === GAIA ? '#c8b898' : shade(G.players[u.owner].color, 0.4); g.fillRect(u.x / TILE - 0.6, u.y / TILE - 0.6, 1.6, 1.6); } }
+  for (const u of G.units) { if (u.inside) continue; const tx = Math.floor(u.x / TILE), ty = Math.floor(u.y / TILE); if (u.owner === 0 || vis[idx(tx, ty)]) { g.fillStyle = isAnimal(u) && u.owner === GAIA ? '#c8b898' : shade(G.players[u.owner].color, 0.4); g.fillRect(u.x / TILE - 0.6, u.y / TILE - 0.6, 1.6, 1.6); } }
   g.imageSmoothingEnabled = true;
   g.drawImage(R.fog, 0, 0);
   // camera footprint

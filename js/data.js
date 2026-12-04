@@ -128,7 +128,7 @@ const TECH = {
   garb: T_('Sturdy Garb', '🧥', { gold: 50 }, 20, 1, 'Villagers +15 HP, +1/+2 armor.', [['hpAdd', 'worker', 15], ['arm', 'worker', 1, 2]]),
   packframes: T_('Pack Frames', '🎒', { food: 150, wood: 50 }, 25, 2, 'Villagers carry +25% and walk +10% faster.', [['carry', 1.25], ['spd', 'worker', 1.1]]),
   oxcarts: T_('Ox Carts', '🛒', { food: 300, wood: 200 }, 40, 3, 'Villagers carry +30% and walk +10% faster.', [['carry', 1.3], ['spd', 'worker', 1.1]], { req: 'packframes' }),
-  watchbells: T_('Watch Bells', '🔔', { food: 75 }, 20, 2, 'Buildings see +3 tiles further.', [['los', 3]]),
+  watchbells: T_('Watch Bells', '👁️', { food: 75 }, 20, 2, 'Buildings see +3 tiles further.', [['los', 3]]),
   // mill
   ironhoes: T_('Iron Hoes', '⛏️', { food: 75, wood: 75 }, 20, 2, 'Farms +15% faster and +75 food.', [['gather', 'farm', 1.15], ['farm', 75]]),
   irrigation: T_('Irrigation', '💧', { food: 250, wood: 125 }, 40, 3, 'Farms +15% faster and +125 food.', [['gather', 'farm', 1.15], ['farm', 125]], { req: 'ironhoes' }),

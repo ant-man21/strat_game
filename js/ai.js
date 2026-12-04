@@ -52,7 +52,7 @@ function aiThink(p, st) {
   const pickBuilder = (nx, ny) => {
     let best = null, bd = 1e18;
     for (const w of workers) {
-      if (w.state === 'build') continue;
+      if (w.state === 'build' || w.inside || w.state === 'garrison') continue;
       const pri = w.state === 'idle' ? 0 : (w.resKind === 'tree' ? 1 : 2);
       const d = pri * 1e6 + (w.x - nx * TILE) ** 2 + (w.y - ny * TILE) ** 2;
       if (d < bd) { bd = d; best = w; }
@@ -240,6 +240,14 @@ function aiThink(p, st) {
     }
   }
 
+  // -------- town bell: shelter villagers from raids we can't answer, then back to work
+  {
+    const raiders = G.units.filter(u => u.owner !== p.id && u.owner !== GAIA && isMil(UT[u.type].cls) && Math.hypot(u.x / TILE - hx, u.y / TILE - hy) < 14);
+    const defenders = army.filter(u => Math.hypot(u.x / TILE - hx, u.y / TILE - hy) < 18).length;
+    if (!st.bell && raiders.length >= 3 && defenders < raiders.length && workers.some(w => w.underAttack > 0)) { st.bell = G.time; ringBell(p.id); }
+    else if (st.bell && (raiders.length === 0 ? (st.calm = st.calm || G.time) && G.time - st.calm > 6 : (st.calm = 0)) ) { st.bell = 0; st.calm = 0; allClear(p.id); }
+    else if (st.bell && G.time - st.bell > 90) { st.bell = 0; allClear(p.id); }
+  }
   // -------- attack waves: gather at a staging point, then march together at the slowest unit's pace
   if (!st.attacking && G.time > D.firstAttack && army.length >= D.armyMin + st.waveN * 2 && G.time - st.lastWave > D.wave && !threat) {
     const target = aiPickTarget(p, home);

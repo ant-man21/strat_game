@@ -181,6 +181,10 @@ function tap(sx, sy, mouse) {
     return;
   }
   const us = myUnits();
+  if (hit && hit.k === 'u' && hit.owner === 0 && hit.type === 'worker' && !UI.selSet.has(hit.id) && us.some(u => u.type === 'worker') && (hit.state === 'gather' || hit.state === 'build' || hit.state === 'hunt')) {
+    const under = pickScreen(sx, sy, 6, true); // a busy villager in front of a tree/mine: you meant the tree
+    if (under && (under.k === 'r' || (under.k === 'b' && under.owner === 0))) { issueCommand(wx, wy, under); return; }
+  }
   if (hit && hit.owner === 0) {
     const wantsWork = us.some(u => u.type === 'worker') && hit.k === 'b' && (!hit.built || BT[hit.type].farm || hit.hp < bMaxHp(hit)) && !UI.selSet.has(hit.id);
     const relicDrop = us.some(u => u.relic) && hit.k === 'b' && BT[hit.type].relics;
@@ -264,6 +268,7 @@ function updatePanel(force) {
   const idle = G.units.filter(u => u.owner === 0 && u.type === 'worker' && u.state === 'idle').length;
   $('#idleN').textContent = idle || ''; $('#b-idle').classList.toggle('on', idle > 0);
   $('#clock').textContent = fmtTime(G.time);
+  $('#b-bell').classList.toggle('on', !!(G.bell && G.bell[0] !== undefined));
   // commands
   let cmds = '';
   const us = myUnits(), b = myBuilding();
@@ -273,9 +278,12 @@ function updatePanel(force) {
       const eco = ['house', 'mill', 'camp', 'farm', 'market', 'townhall'], mil = ['barracks', 'range', 'stable', 'forge', 'monastery', 'university', 'workshop', 'keep'], def = ['palisade', 'wall', 'gate', 'tower'];
       const bb = t => { const why = buildingAvailable(p, t); if (why && BT[t].era > p.era + 1) return ''; return btn('build:' + t, BT[t].icon, `${BT[t].name} — ${why || BT[t].desc}`, BT[t].cost, why || !canAfford(p, BT[t].cost)); };
       let x;
-      if ((x = eco.map(bb).join(''))) cmds += sec('Economy') + x;
-      if ((x = mil.map(bb).join(''))) cmds += sec('Military') + x;
-      if ((x = def.map(bb).join(''))) cmds += sec('Defense') + x;
+      cmds += sec('Work — nearest resource');
+      for (const r of RES) cmds += btn('job:' + r, RES_ICON[r], `Go gather ${r} at the nearest source`, null, false);
+      cmds += btn('work', '⛏️', 'Back to work: resume the last job', null, false);
+      if ((x = eco.map(bb).join(''))) cmds += sec('Build: economy') + x;
+      if ((x = mil.map(bb).join(''))) cmds += sec('Build: military') + x;
+      if ((x = def.map(bb).join(''))) cmds += sec('Build: defense') + x;
       cmds += sec('Orders');
     }
     if (us.some(u => isMil(UT[u.type].cls))) cmds += btn('amove', '⚔️', 'Attack-move: tap a spot; units fight anything on the way', null, false, UI.amove ? 'on' : '');
@@ -291,6 +299,21 @@ function updatePanel(force) {
         const why = unitAvailable(p, t); if (why === 'Other civ') continue;
         cmds += btn('train:' + t, UT[t].icon, `${UT[t].name} — ${why || UT[t].desc}`, UT[t].cost, why || !canAfford(p, UT[t].cost), '', UT[t].tier ? '★'.repeat(UT[t].tier) : '');
       }
+    }
+    if (GARRISON[b.type]) {
+      const n = garrisonCount(b), ringing = G.bell && G.bell[0] !== undefined;
+      cmds += sec(`Shelter ${n}/${GARRISON[b.type]}`);
+      if (b.type === 'townhall') cmds += ringing ? btn('clear', '✅', 'All clear: villagers come out and go back to work', null, false, 'on') : btn('bell', '🔔', 'Ring the Town Bell: all villagers run inside the nearest Town Hall, Tower or Keep. Sheltered villagers add arrows.', null, false);
+      if (n) cmds += btn('ungarrison', '🚪', 'Release the villagers inside (back to work)', null, false);
+    }
+    if (B.drop && b.owner === 0) {
+      const idleN = G.units.filter(u => u.owner === 0 && u.type === 'worker' && u.state === 'idle').length;
+      cmds += sec(`Send idle villager · ${idleN} idle`);
+      for (const r of B.drop) { const n = G.units.filter(u => u.owner === 0 && (u.state === 'gather' || u.state === 'hunt') && RES_KIND_TYPE[u.state === 'hunt' ? 'carcass' : u.resKind] === r).length; cmds += btn('assign:' + r, RES_ICON[r], `Send the nearest idle villager to ${r} near this building (${n} on ${r})`, null, !idleN, '', String(n)); }
+    }
+    if (B.trains && B.trains.includes('worker')) {
+      cmds += sec('New villagers go to');
+      for (const r of RES) cmds += btn('rallyjob:' + r, RES_ICON[r] + '↪', `New villagers automatically gather ${r}`, null, false, b.rallyJob === r ? 'on' : '');
     }
     let tc = '';
     for (const t of (B.techs || [])) {
@@ -364,6 +387,8 @@ function stateText(u) {
     case 'gather': return u.sub === 'drop' ? 'Delivering ' + u.carryType : 'Gathering ' + RES_KIND_TYPE[u.resKind];
     case 'build': return 'Building';
     case 'hunt': return 'Hunting';
+    case 'garrison': return 'Taking shelter';
+    case 'inside': return 'Sheltering';
     case 'heal': return 'Healing';
     case 'relic': return u.relic ? 'Carrying a relic' : 'Fetching a relic';
     case 'attack': return 'Attacking';
@@ -384,6 +409,19 @@ function onCmd(e) {
     case 'cancel': cancelQueue(b, +arg); break;
     case 'buy': case 'sell': { const err = marketTrade(p, arg, act === 'buy'); if (err) toast(err, 'warn'); break; }
     case 'relic': for (const u of myUnits()) if (u.relic) updRelicCmd(u); break;
+    case 'job': { let n = 0; for (const u of myUnits()) if (u.type === 'worker' && autoJob(u, arg)) n++; if (!n) toast(`No ${arg} found nearby`, 'warn'); else if (navigator.vibrate) navigator.vibrate(8); break; }
+    case 'work': { let n = 0; for (const u of myUnits()) if (backToWork(u)) n++; if (!n) toast('No previous job to return to', 'warn'); break; }
+    case 'assign': {
+      const [cx, cy] = entCenter(b);
+      const idle = G.units.filter(u => u.owner === 0 && u.type === 'worker' && u.state === 'idle').sort((a, c) => dist(a.x, a.y, cx, cy) - dist(c.x, c.y, cx, cy));
+      if (!idle.length) { toast('No idle villagers — train more or use the job buttons on a villager', 'warn'); break; }
+      if (autoJob(idle[0], arg, [cx, cy])) { toast(`Villager sent to ${arg}`, 'info'); if (navigator.vibrate) navigator.vibrate(8); } else toast(`No ${arg} near here`, 'warn');
+      break;
+    }
+    case 'rallyjob': b.rallyJob = b.rallyJob === arg ? null : arg; if (b.rallyJob) { b.rally = null; b.rallyEnt = 0; } break;
+    case 'bell': ringBell(0); toast('🔔 Town Bell! Villagers take shelter', 'alert'); break;
+    case 'clear': allClear(0); toast('All clear — back to work', 'info'); break;
+    case 'ungarrison': ungarrison(b, true); break;
     case 'stop': for (const u of myUnits()) cmdStop(u); break;
     case 'amove': UI.amove = !UI.amove; break;
     case 'desel': setSel([]); break;
@@ -422,6 +460,12 @@ function selectArmy() {
   const a = G.units.filter(u => u.owner === 0 && (isMil(UT[u.type].cls) || UT[u.type].cls === 'monk'));
   if (!a.length) return toast('No military units', 'info');
   setSel(a);
+}
+function toggleBell() {
+  if (!G) return;
+  if (G.bell && G.bell[0] !== undefined) { allClear(0); toast('All clear — back to work', 'info'); }
+  else { ringBell(0); toast('🔔 Town Bell! Villagers take shelter', 'alert'); }
+  updatePanel(true);
 }
 function goHome() { const th = G.buildings.find(b => b.owner === 0 && b.type === 'townhall') || G.buildings.find(b => b.owner === 0); if (th) { const [x, y] = entCenter(th); centerOn(x, y); } }
 
@@ -519,6 +563,7 @@ function boot() {
   mini.addEventListener('contextmenu', e => { e.preventDefault(); const r = mini.getBoundingClientRect(); void r; const [x, y] = miniW(e); issueCommand(x, y, null); });
   $('#cmds').addEventListener('pointerdown', onCmd); $('#info').addEventListener('pointerdown', onCmd);
   $('#cmds').addEventListener('pointerover', e => { const el = e.target.closest('[data-tip]'); if (el && e.pointerType === 'mouse') showTip(el); });
+  $('#b-bell').onclick = toggleBell;
   $('#b-idle').onclick = idleWorker; $('#b-army').onclick = selectArmy; $('#b-home').onclick = goHome;
   $('#b-box').onclick = () => { UI.boxMode = !UI.boxMode; $('#b-box').classList.toggle('on', UI.boxMode); if (UI.boxMode) toast('Drag on the map to box-select', 'info'); };
   $('#b-menu').onclick = pause;
@@ -544,6 +589,7 @@ function boot() {
     if (e.key === 'Escape') { if (UI.place) cancelPlace(); else if (UI.sel.length) setSel([]); else pause(); }
     if (e.key === '.') idleWorker();
     if (e.key === 'h' || e.key === 'H') goHome();
+    if (e.key === 'b' || e.key === 'B') toggleBell();
     if (e.key === 'Delete') onCmd({ target: { closest: () => ({ dataset: { act: 'delete' } }) }, preventDefault() {}, stopPropagation() {} });
   });
   window.addEventListener('keyup', e => { keys[e.key] = false; });

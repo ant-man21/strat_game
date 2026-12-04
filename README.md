@@ -25,7 +25,9 @@ The game auto-saves when you leave the app. Tap **Continue** on the main menu to
 | Hold, then drag (or ⬚ then drag) | Box-select |
 | Tap with units selected | Move / attack / gather / build |
 | Tap with a building selected | Set rally point |
-| 💤 ⚔️ 🏛️ | Idle villager · whole army · go home |
+| 💤 🔔 ⚔️ 🏛️ | Idle villager · town bell · whole army · go home |
+| Villager → 🍖🪵🪙🪨 | Gather at the nearest source (⛏️ = back to last job) |
+| Town Hall/Mill/Storehouse → resource | Send the nearest idle villager to work there |
 
 On desktop: left-click selects, right-click commands, the mouse wheel zooms, WASD scrolls.
 
